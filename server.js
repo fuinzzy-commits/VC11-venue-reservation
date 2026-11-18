@@ -44,12 +44,12 @@ try {
       if (Date.now() <= s.expires_at) sessions.set(t, s);
     }
   }
-} catch (e) { /* 无会话文件或格式异常，忽略 */ }
+} catch (e) { console.error('[会话] sessions.json 加载失败，已按空会话处理:', e.message); }
 
 function saveSessions() {
   try {
     fs.writeFileSync(SESSIONS_FILE, JSON.stringify([...sessions], null, 2));
-  } catch (e) { /* 写失败不阻断主流程 */ }
+  } catch (e) { console.error('[会话] sessions.json 写入失败:', e.message); }
 }
 
 function createSession(user) {
@@ -70,7 +70,7 @@ function getSessionUser(req) {
   const auth = req.headers['authorization'] || '';
   const token = auth.startsWith('Bearer ')
     ? auth.slice(7).trim()
-    : (req.body && req.body.session_token) || '';
+    : (req.body && req.body.session_token) || (req.query && req.query.token) || '';
   if (!token || !sessions.has(token)) return null;
   const s = sessions.get(token);
   if (Date.now() > s.expires_at) {
@@ -493,12 +493,14 @@ app.put('/api/venues/:id/location', (req, res) => {
   try {
     const data = loadData();
     const id = parseFloat(req.params.id);
-    const { user_id, coords, latitude, longitude, checkin_radius } = req.body;
-
-    const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
-    if (!admin) {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
       return res.status(403).json({ error: '仅管理员可配置场地定位' });
     }
+    const { coords, latitude, longitude, checkin_radius } = req.body;
 
     const venue = data.venues.find(v => v.id === id);
     if (!venue) {
@@ -773,7 +775,11 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
   try {
     const data = loadData();
     const id = parseFloat(req.params.id);
-    const { user_id } = req.body;
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    const user_id = sessionUser.id;
 
     const reservationIndex = data.reservations.findIndex(r => r.id === id);
 
@@ -783,7 +789,8 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
 
     const reservation = data.reservations[reservationIndex];
 
-    if (reservation.user_id !== user_id) {
+    const isAdminOperator = sessionUser.role === 'admin' && reservation.user_id !== user_id;
+    if (!isAdminOperator && reservation.user_id !== user_id) {
       return res.status(403).json({ error: '无权限取消此预约' });
     }
 
@@ -819,6 +826,13 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
 // 管理员：获取所有预约
 app.get('/api/admin/reservations', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     if (ensureMonthlyCreditReset(data)) saveData(data);
     const { date } = req.query;
@@ -860,6 +874,13 @@ app.get('/api/admin/reservations', (req, res) => {
 // 管理员：获取统计数据
 app.get('/api/admin/statistics', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     if (ensureMonthlyCreditReset(data)) saveData(data);
     const today = new Date().toISOString().split('T')[0];
@@ -924,6 +945,13 @@ app.get('/api/admin/statistics', (req, res) => {
 // 管理员：取消预约
 app.post('/api/admin/reservations/:id/cancel', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const id = parseFloat(req.params.id);
     const { reason } = req.body;
@@ -1387,10 +1415,11 @@ app.post('/api/reservations/:id/checkout', (req, res) => {
 app.get('/api/notifications', (req, res) => {
   try {
     const data = loadData();
-    const userId = req.query.user_id;
-    if (!userId) {
-      return res.status(400).json({ error: '缺少 user_id 参数' });
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
     }
+    const userId = sessionUser.id;
 
     const list = data.notifications
       .filter(n => n.user_id == userId || n.user_id === null)
@@ -1406,10 +1435,11 @@ app.get('/api/notifications', (req, res) => {
 app.get('/api/notifications/unread-count', (req, res) => {
   try {
     const data = loadData();
-    const userId = req.query.user_id;
-    if (!userId) {
-      return res.status(400).json({ error: '缺少 user_id 参数' });
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
     }
+    const userId = sessionUser.id;
 
     const count = data.notifications.filter(n =>
       (n.user_id == userId || n.user_id === null) && !n.read
@@ -1425,9 +1455,16 @@ app.get('/api/notifications/unread-count', (req, res) => {
 app.post('/api/notifications/:id/read', (req, res) => {
   try {
     const data = loadData();
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
     const notif = data.notifications.find(n => n.id == req.params.id);
     if (!notif) {
       return res.status(404).json({ error: '通知不存在' });
+    }
+    if (notif.user_id !== null && notif.user_id != sessionUser.id) {
+      return res.status(403).json({ error: '无权限操作此通知' });
     }
     notif.read = true;
     saveData(data);
@@ -1441,10 +1478,11 @@ app.post('/api/notifications/:id/read', (req, res) => {
 app.post('/api/notifications/read-all', (req, res) => {
   try {
     const data = loadData();
-    const { user_id } = req.body;
-    if (!user_id) {
-      return res.status(400).json({ error: '缺少 user_id 参数' });
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
     }
+    const user_id = sessionUser.id;
 
     data.notifications.forEach(n => {
       if (n.user_id == user_id || n.user_id === null) n.read = true;
@@ -1459,6 +1497,13 @@ app.post('/api/notifications/read-all', (req, res) => {
 // 手动触发「即将开始」提醒检查（便于演示，minutes 为提前提醒分钟数）
 app.post('/api/notifications/check-upcoming', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const body = req.body || {};
     const minutes = Number(body.minutes) || 60;
     const created = checkUpcomingReservations(minutes);
@@ -1487,6 +1532,13 @@ function sendCsv(res, rows, filename) {
 // 导出：预约明细报表
 app.get('/api/admin/export/reservations', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const rows = [['预约ID', '预约人', '学号', '场地', '日期', '时间段', '状态', '是否到场', '信誉分', '备注', '创建时间']];
 
@@ -1528,6 +1580,13 @@ app.get('/api/admin/export/reservations', (req, res) => {
 // 导出：统计汇总报表（总览 + 场地维度）
 app.get('/api/admin/export/statistics', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const today = new Date().toISOString().split('T')[0];
     const approved = data.reservations.filter(r => r.status === 'approved' || r.status === 'confirmed');

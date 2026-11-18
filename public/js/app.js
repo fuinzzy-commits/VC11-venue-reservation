@@ -144,7 +144,7 @@ createApp({
       async cancelReservation(id, userId) {
         const res = await fetch(`/api/reservations/${id}/cancel`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ user_id: userId })
         });
         return res.json();
@@ -157,12 +157,12 @@ createApp({
 
       async getAllReservations(date) {
         const query = date ? `?date=${date}` : '';
-        const res = await fetch(`/api/admin/reservations${query}`);
+        const res = await fetch(`/api/admin/reservations${query}`, { headers: authHeaders() });
         return res.json();
       },
 
       async getStatistics() {
-        const res = await fetch('/api/admin/statistics');
+        const res = await fetch('/api/admin/statistics', { headers: authHeaders() });
         return res.json();
       },
 
@@ -214,7 +214,7 @@ createApp({
       async updateVenueLocation(venueId, payload) {
         const res = await fetch(`/api/venues/${venueId}/location`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify(payload)
         });
         return res.json();
@@ -241,12 +241,12 @@ createApp({
 
       // ===== 通知相关 =====
       async getNotifications(userId) {
-        const res = await fetch(`/api/notifications?user_id=${userId}`);
+        const res = await fetch(`/api/notifications?user_id=${userId}`, { headers: authHeaders() });
         return res.json();
       },
 
       async getUnreadCount(userId) {
-        const res = await fetch(`/api/notifications/unread-count?user_id=${userId}`);
+        const res = await fetch(`/api/notifications/unread-count?user_id=${userId}`, { headers: authHeaders() });
         return res.json();
       },
 
@@ -262,7 +262,7 @@ createApp({
       async markAllRead(userId) {
         const res = await fetch('/api/notifications/read-all', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ user_id: userId })
         });
         return res.json();
@@ -271,7 +271,7 @@ createApp({
       async checkUpcoming(minutes) {
         const res = await fetch('/api/notifications/check-upcoming', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ minutes })
         });
         return res.json();
@@ -397,7 +397,7 @@ createApp({
             const myRes = await api.getMyReservations(currentUser.value.id);
             if (myRes.success) myReservations.value = myRes.reservations;
           }
-        } catch (e) { /* 忽略轮询异常 */ }
+        } catch (e) { console.warn('[通知轮询] 刷新失败:', e.message); }
       }, 15000);
 
       if (currentUser.value.role === 'student') {
@@ -897,11 +897,11 @@ createApp({
     // ============ 报表导出 ============
 
     const exportReservations = () => {
-      window.location.href = '/api/admin/export/reservations';
+      window.location.href = '/api/admin/export/reservations?token=' + getToken();
     };
 
     const exportStatistics = () => {
-      window.location.href = '/api/admin/export/statistics';
+      window.location.href = '/api/admin/export/statistics?token=' + getToken();
     };
 
     // ============ 生命周期 ============

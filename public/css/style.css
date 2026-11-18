@@ -1237,3 +1237,14 @@ form button:disabled {
     font-size: 11px;
   }
 }
+
+/* 示例数据标注横幅 */
+.demo-banner {
+  background: #fff8e1;
+  color: #8d6e00;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  border: 1px dashed #d4b106;
+}
