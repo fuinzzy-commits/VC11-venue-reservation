@@ -151,7 +151,7 @@ createApp({
       },
 
       async getMyReservations(userId) {
-        const res = await fetch(`/api/reservations/my?user_id=${userId}`);
+        const res = await fetch(`/api/reservations/my?user_id=${userId}`, { headers: authHeaders() });
         return res.json();
       },
 
@@ -169,7 +169,7 @@ createApp({
       async adminCancelReservation(id) {
         const res = await fetch(`/api/admin/reservations/${id}/cancel`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({})
         });
         return res.json();
@@ -178,7 +178,7 @@ createApp({
       async approveReservation(id) {
         const res = await fetch(`/api/admin/reservations/${id}/approve`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({})
         });
         return res.json();
@@ -187,7 +187,7 @@ createApp({
       async rejectReservation(id, reason) {
         const res = await fetch(`/api/admin/reservations/${id}/reject`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ reason })
         });
         return res.json();
@@ -196,7 +196,7 @@ createApp({
       async markNoShow(id) {
         const res = await fetch(`/api/admin/reservations/${id}/no-show`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({})
         });
         return res.json();
@@ -253,7 +253,7 @@ createApp({
       async markNotificationRead(id) {
         const res = await fetch(`/api/notifications/${id}/read`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({})
         });
         return res.json();

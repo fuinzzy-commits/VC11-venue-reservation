@@ -34,7 +34,23 @@ function verifyPassword(pw, stored) {
 // ============ 会话模块（实验五预备） ============
 // 登录发放内存会话标识，24 小时过期；服务重启后会话失效，前端需重新登录。
 const sessions = new Map(); // token -> { id, role, username, name, expires_at }
+const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
 const SESSION_TTL = 24 * 60 * 60 * 1000;
+
+// 启动时加载未过期的会话（持久化到 sessions.json，重启后会话仍有效）
+try {
+  if (fs.existsSync(SESSIONS_FILE)) {
+    for (const [t, s] of JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))) {
+      if (Date.now() <= s.expires_at) sessions.set(t, s);
+    }
+  }
+} catch (e) { /* 无会话文件或格式异常，忽略 */ }
+
+function saveSessions() {
+  try {
+    fs.writeFileSync(SESSIONS_FILE, JSON.stringify([...sessions], null, 2));
+  } catch (e) { /* 写失败不阻断主流程 */ }
+}
 
 function createSession(user) {
   const token = crypto.randomBytes(24).toString('hex');
@@ -45,6 +61,7 @@ function createSession(user) {
     name: user.name,
     expires_at: Date.now() + SESSION_TTL
   });
+  saveSessions();
   return token;
 }
 
@@ -58,6 +75,7 @@ function getSessionUser(req) {
   const s = sessions.get(token);
   if (Date.now() > s.expires_at) {
     sessions.delete(token);
+    saveSessions();
     return null;
   }
   return s;
@@ -579,16 +597,15 @@ app.get('/api/time-slots', (req, res) => {
   }
 });
 
-// 学生：获取我的预约
+// 学生：获取我的预约（会话校验：身份以 token 为准，忽略 query user_id）
 app.get('/api/reservations/my', (req, res) => {
   try {
     const data = loadData();
-    const userId = req.query.user_id;
-
-    // 验证 user_id 参数
-    if (!userId) {
-      return res.status(400).json({ error: '缺少 user_id 参数' });
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
     }
+    const userId = sessionUser.id;
 
     // 月度信誉分重置
     if (ensureMonthlyCreditReset(data)) saveData(data);
@@ -940,8 +957,16 @@ app.post('/api/admin/reservations/:id/cancel', (req, res) => {
 });
 
 // 管理员：通过预约审批
+// 管理员：通过预约审批（会话校验：仅管理员）
 app.post('/api/admin/reservations/:id/approve', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const id = parseFloat(req.params.id);
 
@@ -1002,9 +1027,16 @@ app.post('/api/admin/reservations/:id/approve', (req, res) => {
   }
 });
 
-// 管理员：驳回预约审批
+// 管理员：驳回预约审批（会话校验：仅管理员）
 app.post('/api/admin/reservations/:id/reject', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const id = parseFloat(req.params.id);
     const { reason } = req.body; // 驳回原因（可选）
@@ -1050,9 +1082,16 @@ app.post('/api/admin/reservations/:id/reject', (req, res) => {
   }
 });
 
-// 管理员：核实未到场并扣除信誉分
+// 管理员：核实未到场并扣除信誉分（会话校验：仅管理员）
 app.post('/api/admin/reservations/:id/no-show', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     const id = parseFloat(req.params.id);
     const reservationIndex = data.reservations.findIndex(r => r.id === id);
