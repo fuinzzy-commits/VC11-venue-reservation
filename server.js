@@ -1085,6 +1085,7 @@ app.post('/api/reservations/:id/checkin', (req, res) => {
   try {
     const data = loadData();
     const id = parseFloat(req.params.id);
+    console.log(`[入场核验] 预约=${req.params.id} 请求方=${req.body.user_id} 定位=(${req.body.latitude ?? '无'},${req.body.longitude ?? '无'})`);
     const { user_id } = req.body;
 
     const reservationIndex = data.reservations.findIndex(r => r.id === id);
