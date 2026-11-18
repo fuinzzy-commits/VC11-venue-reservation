@@ -310,6 +310,22 @@ createApp({
       loading.value = true;
       error.value = '';
 
+      // 格式预校验：学号 12 位数字，手机号 11 位大陆手机号（可选）
+      const sid = String(registerForm.student_id || '').trim();
+      const ph = String(registerForm.phone || '').trim();
+      if (registerForm.username !== 'admin') {
+        if (!/^\d{12}$/.test(sid)) {
+          error.value = '学号格式不正确（应为 12 位数字）';
+          loading.value = false;
+          return;
+        }
+      }
+      if (ph && !/^1[3-9]\d{9}$/.test(ph)) {
+          error.value = '手机号格式不正确（应为 11 位大陆手机号，如 13812345678）';
+          loading.value = false;
+          return;
+      }
+
       try {
         const result = await api.register(registerForm);
         if (result.success) {

@@ -88,6 +88,24 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+// ============ 入学学号名单库（注册校验） ============
+// 名单存于 students.json：注册时学号必须为 12 位数字且在名单中方可注册。
+// 管理员可通过 /api/admin/students 接口查询与添加名单。
+const STUDENTS_FILE = path.join(__dirname, 'students.json');
+let studentRoster = new Set();
+try {
+  const rosterList = JSON.parse(fs.readFileSync(STUDENTS_FILE, 'utf8'));
+  (Array.isArray(rosterList) ? rosterList : rosterList.students || [])
+    .forEach(id => studentRoster.add(String(id).trim()));
+  console.log(`[名单] 已加载入学学号 ${studentRoster.size} 个`);
+} catch (e) {
+  console.error('[名单] students.json 加载失败，注册名单校验将全部拒绝:', e.message);
+}
+
+function saveRoster() {
+  fs.writeFileSync(STUDENTS_FILE, JSON.stringify([...studentRoster].sort(), null, 2));
+}
+
 // 数据文件路径
 const DATA_FILE = path.join(__dirname, 'data.json');
 
@@ -375,13 +393,22 @@ app.post('/api/register', (req, res) => {
     const role = username === (process.env.ADMIN_USERNAME || 'admin') ? 'admin' : 'student';
     const sid = String(student_id || '').trim();
 
+    // 手机号（可选）：填写时必须为中国大陆 11 位手机号
+    const phoneStr = String(phone || '').trim();
+    if (phoneStr && !/^1[3-9]\d{9}$/.test(phoneStr)) {
+      return res.status(400).json({ error: '手机号格式不正确（应为 11 位大陆手机号，如 13812345678）' });
+    }
+
     // 学生注册必须填写学号，且同一学号最多 2 个账号
     if (role === 'student') {
       if (!sid) {
         return res.status(400).json({ error: '学号为必填项' });
       }
-      if (!/^[0-9A-Za-z_-]{4,20}$/.test(sid)) {
-        return res.status(400).json({ error: '学号格式不正确（4-20 位字母、数字、下划线或短横线）' });
+      if (!/^\d{12}$/.test(sid)) {
+        return res.status(400).json({ error: '学号格式不正确（应为 12 位数字）' });
+      }
+      if (!studentRoster.has(sid)) {
+        return res.status(400).json({ error: '该学号不在入学名单中，无法注册（如有疑问请联系管理员核实）' });
       }
       const used = countAccountsByStudentId(data, sid);
       if (used >= MAX_ACCOUNTS_PER_STUDENT_ID) {
@@ -872,6 +899,47 @@ app.get('/api/admin/reservations', (req, res) => {
 });
 
 // 管理员：获取统计数据
+// 管理员：查看入学学号名单
+app.get('/api/admin/students', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
+    res.json({ success: true, students: [...studentRoster].sort(), total: studentRoster.size });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：向入学名单添加学号（12 位数字，唯一）
+app.post('/api/admin/students', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
+    const sid = String((req.body || {}).student_id || '').trim();
+    if (!/^\d{12}$/.test(sid)) {
+      return res.status(400).json({ error: '学号格式不正确（应为 12 位数字）' });
+    }
+    if (studentRoster.has(sid)) {
+      return res.status(400).json({ error: '该学号已在名单中' });
+    }
+    studentRoster.add(sid);
+    saveRoster();
+    res.json({ success: true, message: `学号 ${sid} 已加入入学名单`, total: studentRoster.size });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 app.get('/api/admin/statistics', (req, res) => {
   try {
     const sessionUser = getSessionUser(req);
