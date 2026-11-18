@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 
 const BASE = { host: 'localhost', port: 3001 };
+let AUTH_TOKEN = ''; // 会话标识：登录后设置，请求自动携带
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function api(method, urlPath, body) {
@@ -26,7 +27,7 @@ function api(method, urlPath, body) {
       ...BASE,
       path: urlPath,
       method,
-      headers: { 'Content-Type': 'application/json', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) }
+      headers: { 'Content-Type': 'application/json', ...(AUTH_TOKEN ? { 'Authorization': 'Bearer ' + AUTH_TOKEN } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) }
     }, res => {
       let buf = '';
       res.on('data', c => (buf += c));
@@ -63,6 +64,10 @@ const check = (ok, msg) => line(`  ${ok ? '✓' : '✗'} ${msg}`);
     process.exit(1);
   }
   line('服务健康检查：ok');
+  const auth = await api('POST', '/api/login', { username: 'student1', password: '123456' });
+  if (!auth.json.token) { console.error('登录失败（口令见本地配置）:', auth.json); process.exit(1); }
+  AUTH_TOKEN = auth.json.token;
+  line('student1 登录成功，会话 token 已取得（后续预约/核验自动携带）');
 
   // 从 data.json 读取演示账号 id
   const d = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));

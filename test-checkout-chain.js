@@ -5,6 +5,7 @@
 //   等待跨过结束时间后离场 → 真实触发超时扣分。
 //   另注意：跨过结束时间后不能重新入场核验，所以入场必须在结束前完成。
 const http = require('http');
+let AUTH_TOKEN = ''; // 会话标识：登录后设置，请求自动携带
 const fs = require('fs');
 const path = require('path');
 
@@ -13,7 +14,7 @@ function api(method, urlPath, body) {
     const data = body ? JSON.stringify(body) : null;
     const req = http.request({
       host: 'localhost', port: 3001, path: urlPath, method,
-      headers: { 'Content-Type': 'application/json', ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) }
+      headers: { 'Content-Type': 'application/json', ...(AUTH_TOKEN ? { 'Authorization': 'Bearer ' + AUTH_TOKEN } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) }
     }, res => {
       let buf = '';
       res.on('data', c => (buf += c));
@@ -39,6 +40,12 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   const startStr = minuteStr(new Date(now.getTime() - 10 * 60000));
   const endStr = minuteStr(new Date(now.getTime() + 65 * 1000));
   const timeSlotStr = `${startStr}-${endStr}`;
+
+  // 登录取得会话 token（预约/核验身份以 token 为准）
+  let auth = await api('POST', '/api/login', { username: 'student1', password: '123456' });
+  if (!auth.json.token) { console.error('登录失败（口令见本地配置）:', auth.json); process.exit(1); }
+  AUTH_TOKEN = auth.json.token;
+  console.log('   student1 登录成功，会话 token 已取得');
 
   step(1, `创建短时段 ${date} ${timeSlotStr}（结束时间在未来约 1 分钟）`);
   dd = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));

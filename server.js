@@ -31,6 +31,38 @@ function verifyPassword(pw, stored) {
   return pw === stored;
 }
 
+// ============ 会话模块（实验五预备） ============
+// 登录发放内存会话标识，24 小时过期；服务重启后会话失效，前端需重新登录。
+const sessions = new Map(); // token -> { id, role, username, name, expires_at }
+const SESSION_TTL = 24 * 60 * 60 * 1000;
+
+function createSession(user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, {
+    id: user.id,
+    role: user.role,
+    username: user.username,
+    name: user.name,
+    expires_at: Date.now() + SESSION_TTL
+  });
+  return token;
+}
+
+// 从 Authorization: Bearer <token>（或 body.session_token）取会话，返回会话用户或 null
+function getSessionUser(req) {
+  const auth = req.headers['authorization'] || '';
+  const token = auth.startsWith('Bearer ')
+    ? auth.slice(7).trim()
+    : (req.body && req.body.session_token) || '';
+  if (!token || !sessions.has(token)) return null;
+  const s = sessions.get(token);
+  if (Date.now() > s.expires_at) {
+    sessions.delete(token);
+    return null;
+  }
+  return s;
+}
+
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -359,6 +391,7 @@ app.post('/api/register', (req, res) => {
 
     res.json({
       success: true,
+      token: createSession(newUser),
       user: {
         id: newUser.id,
         username: newUser.username,
@@ -400,6 +433,7 @@ app.post('/api/login', (req, res) => {
 
     res.json({
       success: true,
+      token: createSession(user),
       user: {
         id: user.id,
         username: user.username,
@@ -590,14 +624,19 @@ app.get('/api/reservations/my', (req, res) => {
   }
 });
 
-// 学生：创建预约
+// 学生：创建预约（会话校验：身份以 token 为准，不信任请求体 user_id）
 app.post('/api/reservations', (req, res) => {
   try {
     const data = loadData();
-    const { user_id, venue_id, date, time_slot, remark } = req.body;
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    const user_id = sessionUser.id; // 身份以会话为准
+    const { venue_id, date, time_slot, remark } = req.body;
 
     if (!user_id || !venue_id || !date || !time_slot) {
-      return res.status(400).json({ error: '用户ID、场地ID、日期、时间段为必填项' });
+      return res.status(400).json({ error: '场地ID、日期、时间段为必填项' });
     }
 
     // 查找时间段
@@ -1080,13 +1119,17 @@ app.post('/api/admin/reservations/:id/no-show', (req, res) => {
   }
 });
 
-// 学生/管理员：入场核验
+// 学生/管理员：入场核验（会话校验：身份以 token 为准）
 app.post('/api/reservations/:id/checkin', (req, res) => {
   try {
     const data = loadData();
     const id = parseFloat(req.params.id);
-    console.log(`[入场核验] 预约=${req.params.id} 请求方=${req.body.user_id} 定位=(${req.body.latitude ?? '无'},${req.body.longitude ?? '无'})`);
-    const { user_id } = req.body;
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    const user_id = sessionUser.id;
+    console.log(`[入场核验] 预约=${req.params.id} 请求方=${user_id}(${sessionUser.role}) 定位=(${req.body.latitude ?? '无'},${req.body.longitude ?? '无'})`);
 
     const reservationIndex = data.reservations.findIndex(r => r.id === id);
     if (reservationIndex === -1) {
@@ -1095,12 +1138,10 @@ app.post('/api/reservations/:id/checkin', (req, res) => {
 
     const reservation = data.reservations[reservationIndex];
 
-    // 权限检查：只有预约本人或管理员可核验
-    if (reservation.user_id !== user_id) {
-      const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
-      if (!admin) {
-        return res.status(403).json({ error: '无权限核验此预约' });
-      }
+    // 权限检查：只有预约本人或管理员可核验（身份来自会话）
+    const isAdminOperator = sessionUser.role === 'admin' && reservation.user_id !== user_id;
+    if (!isAdminOperator && reservation.user_id !== user_id) {
+      return res.status(403).json({ error: '无权限核验此预约' });
     }
 
     // 状态检查：只有已通过的预约才能核验入场
@@ -1134,7 +1175,6 @@ app.post('/api/reservations/:id/checkin', (req, res) => {
     }
 
     // 定位核验：学生本人核验时，浏览器定位需在场地配置的范围内（管理员代核验跳过）
-    const isAdminOperator = reservation.user_id !== user_id;
     const venue = data.venues.find(v => v.id === reservation.venue_id);
     if (!isAdminOperator && venue && typeof venue.latitude === 'number' && typeof venue.longitude === 'number') {
       const { latitude, longitude } = req.body;
@@ -1187,12 +1227,16 @@ app.post('/api/reservations/:id/checkin', (req, res) => {
   }
 });
 
-// 学生/管理员：离场核验（检测超时并扣分）
+// 学生/管理员：离场核验（检测超时并扣分；会话校验：身份以 token 为准）
 app.post('/api/reservations/:id/checkout', (req, res) => {
   try {
     const data = loadData();
     const id = parseFloat(req.params.id);
-    const { user_id } = req.body;
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    const user_id = sessionUser.id;
 
     const reservationIndex = data.reservations.findIndex(r => r.id === id);
     if (reservationIndex === -1) {
@@ -1201,12 +1245,9 @@ app.post('/api/reservations/:id/checkout', (req, res) => {
 
     const reservation = data.reservations[reservationIndex];
 
-    // 权限检查
-    if (reservation.user_id !== user_id) {
-      const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
-      if (!admin) {
-        return res.status(403).json({ error: '无权限核验此预约' });
-      }
+    // 权限检查（身份来自会话）
+    if (reservation.user_id !== user_id && sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '无权限核验此预约' });
     }
 
     // 状态检查：必须已入场但未离场

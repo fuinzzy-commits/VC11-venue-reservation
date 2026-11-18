@@ -98,6 +98,10 @@ createApp({
     };
 
     // ============ API 调用 ============
+    // 会话标识存取（登录发放 token，关键请求携带）
+    const getToken = () => localStorage.getItem('session_token') || '';
+    const authHeaders = () => ({ 'Authorization': 'Bearer ' + getToken() });
+
     const api = {
       async login(data) {
         const res = await fetch('/api/login', {
@@ -131,7 +135,7 @@ createApp({
       async createReservation(data) {
         const res = await fetch('/api/reservations', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify(data)
         });
         return res.json();
@@ -201,7 +205,7 @@ createApp({
       async checkInReservation(id, userId, latitude, longitude) {
         const res = await fetch(`/api/reservations/${id}/checkin`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ user_id: userId, latitude, longitude })
         });
         return res.json();
@@ -224,7 +228,7 @@ createApp({
       async checkOutReservation(id, userId) {
         const res = await fetch(`/api/reservations/${id}/checkout`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
           body: JSON.stringify({ user_id: userId })
         });
         return res.json();
@@ -288,6 +292,7 @@ createApp({
           if (result.user.role === 'student' && typeof result.user.credit === 'number') {
             studentCredit.value = result.user.credit;
           }
+          localStorage.setItem('session_token', result.token);
           localStorage.setItem('user', JSON.stringify(result.user));
           await loadDataAfterLogin();
         } else {
@@ -309,6 +314,7 @@ createApp({
         const result = await api.register(registerForm);
         if (result.success) {
           currentUser.value = result.user;
+          if (result.token) localStorage.setItem('session_token', result.token);
           if (result.user.role === 'student' && typeof result.user.credit === 'number') {
             studentCredit.value = result.user.credit;
           }
@@ -333,6 +339,7 @@ createApp({
       }
       currentUser.value = null;
       localStorage.removeItem('user');
+      localStorage.removeItem('session_token');
       studentTab.value = 'reserve';
       showAllReservations.value = false;
       showNotifications.value = false;
