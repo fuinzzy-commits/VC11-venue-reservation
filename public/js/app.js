@@ -202,7 +202,7 @@ createApp({
         const res = await fetch(`/api/reservations/${id}/checkin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId: userId, latitude, longitude })
+          body: JSON.stringify({ user_id: userId, latitude, longitude })
         });
         return res.json();
       },
