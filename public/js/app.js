@@ -1,0 +1,1005 @@
+const { createApp, ref, reactive, onMounted, computed, nextTick } = Vue;
+
+createApp({
+  setup() {
+    // ============ 状态管理 ============
+    const currentUser = ref(null);
+    const loading = ref(false);
+    const error = ref('');
+
+    // 登录/注册
+    const loginMode = ref(true);
+    const loginForm = reactive({ username: '', password: '' });
+    const registerForm = reactive({ username: '', password: '', name: '', student_id: '', phone: '' });
+
+    // 场地数据
+    const venues = ref([]);
+    // 场地定位核验配置（管理员编辑用）
+    const venueSettings = ref([]);
+
+    // 学生面板
+    const studentTab = ref('reserve');
+    const filterDate = ref(new Date().toISOString().split('T')[0]);
+    const filterVenue = ref('');
+    const availableSlots = ref([]);
+    const myReservations = ref([]);
+
+    // 信誉分
+    const creditMax = ref(10);
+    const creditLine = ref(6);
+    const creditPenalty = ref(2);      // 未到场扣分
+    const creditOvertime = ref(1);     // 超时使用扣分
+    const studentCredit = ref(10);
+
+    // 预约弹窗
+    const showModal = ref(false);
+    const selectedSlot = ref({});
+    const reserveForm = reactive({ remark: '' });
+
+    // 管理员面板
+    const showAllReservations = ref(false);
+    const allReservations = ref([]);
+    const statistics = reactive({
+      totalReservations: 0,
+      todayReservations: 0,
+      pendingReservations: 0,
+      noShowReservations: 0,
+      overtimeReservations: 0,
+      avgCredit: 0,
+      lowCreditCount: 0,
+      creditLine: 6,
+      creditMax: 10,
+      creditPenalty: 2,
+      venueStats: []
+    });
+
+    // 通知中心
+    const notifications = ref([]);
+    const unreadCount = ref(0);
+    const showNotifications = ref(false);
+    let pollingTimer = null; // 未读数轮询定时器
+
+    // ============ 工具函数 ============
+    const today = computed(() => {
+      const d = new Date();
+      return d.toISOString().split('T')[0];
+    });
+
+    const getStatusText = (status) => {
+      const statusMap = {
+        'pending': '审批中',
+        'approved': '已通过',
+        'rejected': '已驳回',
+        'confirmed': '已确认',
+        'cancelled': '已取消'
+      };
+      return statusMap[status] || status;
+    };
+
+    const getStatusClass = (status) => {
+      const classMap = {
+        'pending': 'status-pending',
+        'approved': 'status-approved',
+        'rejected': 'status-rejected',
+        'confirmed': 'status-confirmed',
+        'cancelled': 'status-cancelled'
+      };
+      return classMap[status] || '';
+    };
+
+    const getCheckInStatus = (r) => {
+      if (!r.checked_in_at) {
+        return { text: '未核验', class: 'checkin-pending' };
+      }
+      if (!r.checked_out_at) {
+        return { text: '已入场', class: 'checkin-in' };
+      }
+      return { text: '已离场', class: 'checkin-out' };
+    };
+
+    // ============ API 调用 ============
+    const api = {
+      async login(data) {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+        return res.json();
+      },
+
+      async register(data) {
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+        return res.json();
+      },
+
+      async getVenues() {
+        const res = await fetch('/api/venues');
+        return res.json();
+      },
+
+      async getTimeSlots(params) {
+        const query = new URLSearchParams(params).toString();
+        const res = await fetch(`/api/time-slots?${query}`);
+        return res.json();
+      },
+
+      async createReservation(data) {
+        const res = await fetch('/api/reservations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
+        return res.json();
+      },
+
+      async cancelReservation(id, userId) {
+        const res = await fetch(`/api/reservations/${id}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId })
+        });
+        return res.json();
+      },
+
+      async getMyReservations(userId) {
+        const res = await fetch(`/api/reservations/my?user_id=${userId}`);
+        return res.json();
+      },
+
+      async getAllReservations(date) {
+        const query = date ? `?date=${date}` : '';
+        const res = await fetch(`/api/admin/reservations${query}`);
+        return res.json();
+      },
+
+      async getStatistics() {
+        const res = await fetch('/api/admin/statistics');
+        return res.json();
+      },
+
+      async adminCancelReservation(id) {
+        const res = await fetch(`/api/admin/reservations/${id}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async approveReservation(id) {
+        const res = await fetch(`/api/admin/reservations/${id}/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async rejectReservation(id, reason) {
+        const res = await fetch(`/api/admin/reservations/${id}/reject`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason })
+        });
+        return res.json();
+      },
+
+      async markNoShow(id) {
+        const res = await fetch(`/api/admin/reservations/${id}/no-show`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async checkInReservation(id, userId, latitude, longitude) {
+        const res = await fetch(`/api/reservations/${id}/checkin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId, latitude, longitude })
+        });
+        return res.json();
+      },
+
+      async updateVenueLocation(venueId, payload) {
+        const res = await fetch(`/api/venues/${venueId}/location`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        return res.json();
+      },
+
+      async getBaiduMapConfig() {
+        const res = await fetch('/api/config/baidu-map');
+        return res.json();
+      },
+
+      async checkOutReservation(id, userId) {
+        const res = await fetch(`/api/reservations/${id}/checkout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId })
+        });
+        return res.json();
+      },
+
+      async initDemo() {
+        const res = await fetch('/api/demo/init');
+        return res.json();
+      },
+
+      // ===== 通知相关 =====
+      async getNotifications(userId) {
+        const res = await fetch(`/api/notifications?user_id=${userId}`);
+        return res.json();
+      },
+
+      async getUnreadCount(userId) {
+        const res = await fetch(`/api/notifications/unread-count?user_id=${userId}`);
+        return res.json();
+      },
+
+      async markNotificationRead(id) {
+        const res = await fetch(`/api/notifications/${id}/read`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async markAllRead(userId) {
+        const res = await fetch('/api/notifications/read-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId })
+        });
+        return res.json();
+      },
+
+      async checkUpcoming(minutes) {
+        const res = await fetch('/api/notifications/check-upcoming', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ minutes })
+        });
+        return res.json();
+      }
+    };
+
+    // ============ 业务逻辑 ============
+
+    // 登录
+    const handleLogin = async () => {
+      loading.value = true;
+      error.value = '';
+
+      try {
+        const result = await api.login(loginForm);
+        if (result.success) {
+          currentUser.value = result.user;
+          if (result.user.role === 'student' && typeof result.user.credit === 'number') {
+            studentCredit.value = result.user.credit;
+          }
+          localStorage.setItem('user', JSON.stringify(result.user));
+          await loadDataAfterLogin();
+        } else {
+          error.value = result.error || '登录失败';
+        }
+      } catch (e) {
+        error.value = '网络错误，请重试';
+      } finally {
+        loading.value = false;
+      }
+    };
+
+    // 注册
+    const handleRegister = async () => {
+      loading.value = true;
+      error.value = '';
+
+      try {
+        const result = await api.register(registerForm);
+        if (result.success) {
+          currentUser.value = result.user;
+          if (result.user.role === 'student' && typeof result.user.credit === 'number') {
+            studentCredit.value = result.user.credit;
+          }
+          localStorage.setItem('user', JSON.stringify(result.user));
+          await loadDataAfterLogin();
+        } else {
+          error.value = result.error || '注册失败';
+        }
+      } catch (e) {
+        error.value = '网络错误，请重试';
+      } finally {
+        loading.value = false;
+      }
+    };
+
+    // 退出
+    const handleLogout = () => {
+      // 停止通知轮询
+      if (pollingTimer) {
+        clearInterval(pollingTimer);
+        pollingTimer = null;
+      }
+      currentUser.value = null;
+      localStorage.removeItem('user');
+      studentTab.value = 'reserve';
+      showAllReservations.value = false;
+      showNotifications.value = false;
+      notifications.value = [];
+      unreadCount.value = 0;
+      studentCredit.value = 10;
+    };
+
+    // 游客模式：无需登录，只读浏览场地与可预约时段
+    const enterGuestMode = async () => {
+      currentUser.value = { id: null, username: 'guest', name: '游客', role: 'guest' };
+      localStorage.setItem('user', JSON.stringify(currentUser.value));
+      error.value = '';
+      await loadDataAfterLogin();
+    };
+
+    // 登录后加载数据
+    const loadDataAfterLogin = async () => {
+      await api.getVenues().then(res => {
+        if (res.success) venues.value = res.venues;
+      });
+      initVenueSettings();
+
+      // 游客模式：只读浏览场地与时段，不加载通知与个人数据
+      if (currentUser.value.role === 'guest') {
+        await loadTimeSlots();
+        return;
+      }
+
+      // 加载通知，并启动轮询（每 15 秒刷新未读数，实现准实时提醒）
+      await loadNotifications();
+      if (pollingTimer) clearInterval(pollingTimer);
+      pollingTimer = setInterval(async () => {
+        if (!currentUser.value) return;
+        try {
+          const res = await api.getUnreadCount(currentUser.value.id);
+          if (res.success) unreadCount.value = res.count;
+
+          // 管理员：同步刷新统计与预约列表，新申请无需手动刷新
+          if (currentUser.value.role === 'admin') {
+            const statsRes = await api.getStatistics();
+            if (statsRes.success) Object.assign(statistics, statsRes.statistics);
+            if (showAllReservations.value) {
+              const listRes = await api.getAllReservations();
+              if (listRes.success) {
+                const weight = (s) => ({ pending: 0, approved: 1, confirmed: 1, rejected: 2 }[s] ?? 3);
+                allReservations.value = listRes.reservations.slice().sort((a, b) => {
+                  const diff = weight(a.status) - weight(b.status);
+                  return diff !== 0 ? diff : new Date(b.created_at) - new Date(a.created_at);
+                });
+              }
+            }
+          } else if (studentTab.value === 'my') {
+            // 学生停留在「我的预约」时，自动回流最新审批状态
+            const myRes = await api.getMyReservations(currentUser.value.id);
+            if (myRes.success) myReservations.value = myRes.reservations;
+          }
+        } catch (e) { /* 忽略轮询异常 */ }
+      }, 15000);
+
+      if (currentUser.value.role === 'student') {
+        showAllReservations.value = false;
+        await loadMyReservations();
+        await loadTimeSlots();
+      } else {
+        // 管理员登录后直接展开待审批列表，无需再点一次
+        showAllReservations.value = true;
+        await refreshData();
+      }
+    };
+
+    // 学生：加载时间段
+    const loadTimeSlots = async () => {
+      if (!currentUser.value) return;
+
+      const params = {
+        date: filterDate.value
+      };
+      if (filterVenue.value) params.venue_id = filterVenue.value;
+
+      const result = await api.getTimeSlots(params);
+      if (result.success) {
+        availableSlots.value = result.slots;
+      }
+    };
+
+    // 学生：切换标签页（切换时拉取最新数据，保证审批状态及时回流）
+    const switchStudentTab = async (tab) => {
+      studentTab.value = tab;
+      if (!currentUser.value) return;
+      if (tab === 'my') {
+        await loadMyReservations();
+      } else {
+        await loadTimeSlots();
+      }
+    };
+
+    // 学生：加载我的预约
+    const loadMyReservations = async () => {
+      if (!currentUser.value) return;
+      const result = await api.getMyReservations(currentUser.value.id);
+      if (result.success) {
+        myReservations.value = result.reservations;
+        if (typeof result.credit === 'number') studentCredit.value = result.credit;
+        if (typeof result.credit_max === 'number') creditMax.value = result.credit_max;
+        if (typeof result.credit_line === 'number') creditLine.value = result.credit_line;
+        if (typeof result.credit_penalty === 'number') creditPenalty.value = result.credit_penalty;
+      }
+    };
+
+    // 学生：打开预约弹窗
+    const openReserveModal = (slot) => {
+      selectedSlot.value = slot;
+      reserveForm.remark = '';
+      showModal.value = true;
+    };
+
+    // 学生：确认预约
+    const confirmReserve = async () => {
+      if (!currentUser.value) return;
+
+      loading.value = true;
+      try {
+        const result = await api.createReservation({
+          user_id: currentUser.value.id,
+          venue_id: selectedSlot.value.venue_id,
+          date: selectedSlot.value.date,
+          time_slot: selectedSlot.value.time_slot,
+          remark: reserveForm.remark
+        });
+
+        if (result.success) {
+          if (typeof result.credit === 'number') studentCredit.value = result.credit;
+
+          if (result.auto_approved) {
+            alert(`预约已自动通过！（当前信誉分 ${result.credit} 分）\n请准时到场，未到场核实将扣 ${creditPenalty.value} 分。`);
+          } else {
+            alert(`预约申请已被自动驳回。\n当前信誉分 ${result.credit} 分，低于 ${creditLine.value} 分，暂不能预约。`);
+          }
+
+          showModal.value = false;
+          await loadTimeSlots();
+          await loadMyReservations();
+          await loadNotifications();
+        } else {
+          alert('预约失败：' + result.error);
+        }
+      } catch (e) {
+        alert('网络错误，请重试');
+      } finally {
+        loading.value = false;
+      }
+    };
+
+    // 学生：取消预约（审批中为撤销申请）
+    const cancelMyReservation = async (id) => {
+      const target = myReservations.value.find(r => r.id === id);
+      const isPending = target && target.status === 'pending';
+
+      if (!confirm(isPending ? '确定要撤销该预约申请吗？' : '确定要取消此预约吗？')) return;
+
+      const result = await api.cancelReservation(id, currentUser.value.id);
+      if (result.success) {
+        alert(isPending ? '申请已撤销' : '预约已取消');
+        await loadMyReservations();
+        await loadNotifications();
+      } else {
+        alert('取消失败：' + result.error);
+      }
+    };
+
+    // 获取浏览器 GPS 定位（Promise 封装，失败返回 null）
+    const getPosition = () => new Promise((resolve) => {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        pos => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    });
+
+    // 学生：入场核验（含 GPS 定位核验）
+    const checkIn = async (id) => {
+      if (!confirm('确定要核验入场吗？请确保您已到达场地。\n核验时将获取您的当前位置用于定位核验。')) return;
+
+      const position = await getPosition();
+      if (!position) {
+        if (!confirm('无法获取定位信息。若该场馆已开启定位核验，未携带定位将无法通过。\n是否仍尝试核验？')) return;
+      }
+
+      const result = await api.checkInReservation(
+        id,
+        currentUser.value.id,
+        position ? position.latitude : null,
+        position ? position.longitude : null
+      );
+      if (result.success) {
+        alert('入场核验成功！请合理使用时间，超时将扣 1 分信誉分。');
+        await loadMyReservations();
+        await loadNotifications();
+      } else {
+        alert('核验失败：' + result.error);
+      }
+    };
+
+    // 学生：离场核验
+    const checkOut = async (id) => {
+      if (!confirm('确定要核验离场吗？')) return;
+
+      const result = await api.checkOutReservation(id, currentUser.value.id);
+      if (result.success) {
+        let msg = '离场核验成功！';
+        if (result.overtime) {
+          msg += `\n⚠️ 超时 ${result.overtime_minutes} 分钟，已扣除 ${CREDIT_OVERTIME_PENALTY} 分信誉分。`;
+          if (result.credit !== undefined) {
+            msg += `\n当前信誉分：${result.credit}`;
+          }
+        } else {
+          msg += '\n感谢您的准时使用！';
+        }
+        alert(msg);
+        await loadMyReservations();
+        await loadNotifications();
+      } else {
+        alert('核验失败：' + result.error);
+      }
+    };
+
+    // 管理员：入场核验（代操作）
+    const adminCheckIn = async (id) => {
+      if (!confirm('确定要为此预约核验入场吗？')) return;
+
+      const result = await api.checkInReservation(id, currentUser.value.id);
+      if (result.success) {
+        alert('已成功核验入场');
+        await refreshData();
+        await loadNotifications();
+      } else {
+        alert('核验失败：' + result.error);
+      }
+    };
+
+    // 管理员：离场核验（代操作）
+    const adminCheckOut = async (id) => {
+      if (!confirm('确定要为此预约核验离场吗？')) return;
+
+      const result = await api.checkOutReservation(id, currentUser.value.id);
+      if (result.success) {
+        let msg = '已成功核验离场';
+        if (result.overtime) {
+          msg += `\n⚠️ 超时 ${result.overtime_minutes} 分钟，已扣除 ${creditOvertime.value} 分信誉分。`;
+        }
+        alert(msg);
+        await refreshData();
+        await loadNotifications();
+      } else {
+        alert('核验失败：' + result.error);
+      }
+    };
+
+    // 关闭弹窗
+    const closeModal = () => {
+      showModal.value = false;
+      selectedSlot.value = {};
+    };
+
+    // 初始化场地定位配置表单（管理员）
+    const initVenueSettings = () => {
+      venueSettings.value = venues.value.map(v => ({
+        id: v.id,
+        name: v.name,
+        // 合并坐标（经度,纬度，与百度拾取坐标系统显示一致）
+        coords: (v.latitude !== null && v.longitude !== null) ? `${v.longitude},${v.latitude}` : '',
+        latitude: v.latitude ?? '',
+        longitude: v.longitude ?? '',
+        checkin_radius: v.checkin_radius ?? 200
+      }));
+    };
+
+    // 管理员：保存场地定位配置
+    const saveVenueLocation = async (s) => {
+      if (!s.coords || !s.coords.trim()) {
+        alert('请填写坐标（经度,纬度），可点击「百度拾取坐标」在地图上点选自动导入');
+        return;
+      }
+      const result = await api.updateVenueLocation(s.id, {
+        user_id: currentUser.value.id,
+        coords: s.coords,
+        checkin_radius: s.checkin_radius
+      });
+      if (result.success) {
+        alert(result.message || '保存成功');
+        const res = await api.getVenues();
+        if (res.success) {
+          venues.value = res.venues;
+          initVenueSettings();
+        }
+      } else {
+        alert('保存失败：' + result.error);
+      }
+    };
+
+    // ============ 百度地图拾取坐标 ============
+    // 内嵌地图拾取：点击地图自动导入经纬度（BD-09 自动转 WGS-84），半径自动补到 300 米；
+    // 未配置 BAIDU_MAP_AK 时降级为跳转百度拾取坐标系统网页
+    const showMapPicker = ref(false);
+    const pickerVenue = ref(null);
+    const pickerStatus = ref('');
+    let bmapInstance = null;
+    let bmapMarker = null;
+
+    const createBaiduMap = () => {
+      const BMap = window.BMap;
+      const el = document.getElementById('baidu-pick-map');
+      if (!BMap || !el || !pickerVenue.value) return;
+
+      const v = pickerVenue.value;
+      const lat = parseFloat(v.latitude) || 22.712;
+      const lng = parseFloat(v.longitude) || 114.345;
+      bmapInstance = new BMap.Map(el);
+      bmapInstance.centerAndZoom(new BMap.Point(lng, lat), 16);
+      bmapInstance.enableScrollWheelZoom(true);
+
+      bmapInstance.addEventListener('click', (e) => {
+        const bdPoint = e.point;
+        // BD-09 → WGS-84 转换（from: 3=BD09, to: 1=WGS84），与学生手机 GPS 坐标系对齐
+        if (BMap.Convertor) {
+          BMap.Convertor.translate(bdPoint, 3, 1, (res) => {
+            applyPickedPoint(res.lng, res.lat, bdPoint);
+          });
+        } else {
+          // 转换器不可用时直接存 BD-09，靠加大半径覆盖偏差
+          applyPickedPoint(bdPoint.lng, bdPoint.lat, bdPoint, true);
+        }
+      });
+
+      // 若已配置过坐标，放一个标记便于对照
+      if (!Number.isNaN(lat) && v.latitude !== '') {
+        setMapMarker(new BMap.Point(lng, lat));
+      }
+      pickerStatus.value = '请在地图上点击场馆位置';
+    };
+
+    const setMapMarker = (point) => {
+      const BMap = window.BMap;
+      if (!bmapInstance || !BMap) return;
+      if (bmapMarker) bmapInstance.removeOverlay(bmapMarker);
+      bmapMarker = new BMap.Marker(point);
+      bmapInstance.addOverlay(bmapMarker);
+      bmapInstance.panTo(point);
+    };
+
+    // 把拾取到的经纬度自动导入表单（合并写入 coords，"经度,纬度"）；半径不足 300 米自动补到 300
+    const applyPickedPoint = (lng, lat, bdPoint, isBd09 = false) => {
+      const v = pickerVenue.value;
+      if (!v) return;
+      const wLat = Number(lat.toFixed(6));
+      const wLng = Number(lng.toFixed(6));
+      v.latitude = wLat;
+      v.longitude = wLng;
+      v.coords = `${wLng},${wLat}`;
+      if (!v.checkin_radius || v.checkin_radius < 300) v.checkin_radius = 300;
+      if (bdPoint && window.BMap) setMapMarker(bdPoint);
+      pickerStatus.value =
+        `已自动导入坐标 ${v.coords}` +
+        (isBd09 ? '（百度坐标，偏差已按 300 米半径覆盖）' : '（已转换为 GPS 坐标）');
+    };
+
+    const loadBaiduScript = (ak, cb) => {
+      if (window.BMap) return cb();
+      window.initBaiduMapCB = cb;
+      const script = document.createElement('script');
+      script.id = 'baidu-map-api';
+      script.src = `https://api.map.baidu.com/api?v=3.0&ak=${ak}&callback=initBaiduMapCB`;
+      document.body.appendChild(script);
+    };
+
+    const openBaiduPicker = async (venue) => {
+      const cfg = await api.getBaiduMapConfig();
+      if (!cfg.ak) {
+        // 降级方案：跳转百度拾取坐标系统网页
+        window.open('https://api.map.baidu.com/lbsapi/getpoint/index.html', '_blank');
+        alert(
+          `未配置百度地图密钥（BAIDU_MAP_AK），已打开拾取坐标网页，请手动复制：\n\n` +
+          `1. 搜索或点击「${venue.name}」的位置；\n` +
+          `2. 复制页面顶部坐标，第一个数填「经度」，第二个数填「纬度」；\n` +
+          `3. 核验半径建议设为 300 米以上。\n\n` +
+          `如在 .env 中配置 BAIDU_MAP_AK，可实现点击地图自动导入坐标。`
+        );
+        return;
+      }
+
+      pickerVenue.value = venue;
+      pickerStatus.value = '地图加载中…';
+      showMapPicker.value = true;
+      await nextTick();
+      loadBaiduScript(cfg.ak, () => createBaiduMap());
+    };
+
+    const closeMapPicker = () => {
+      showMapPicker.value = false;
+      pickerVenue.value = null;
+    };
+
+    // 管理员：刷新数据（统计 + 预约列表，待审批排在最前）
+    const refreshData = async () => {
+      const statsResult = await api.getStatistics();
+      if (statsResult.success) {
+        Object.assign(statistics, statsResult.statistics);
+      }
+
+      const resResult = await api.getAllReservations();
+      if (resResult.success) {
+        const list = resResult.reservations.slice();
+        const weight = (s) => ({ pending: 0, approved: 1, confirmed: 1, rejected: 2 }[s] ?? 3);
+        list.sort((a, b) => {
+          const diff = weight(a.status) - weight(b.status);
+          if (diff !== 0) return diff;
+          return new Date(b.created_at) - new Date(a.created_at);
+        });
+        allReservations.value = list;
+      }
+    };
+
+    // 管理员：展开/收起预约列表（展开时先拉取最新数据）
+    const toggleAllReservations = async () => {
+      if (showAllReservations.value) {
+        showAllReservations.value = false;
+        return;
+      }
+      showAllReservations.value = true;
+      await refreshData();
+    };
+
+    // 管理员：取消预约
+    const cancelReservation = async (id) => {
+      if (!confirm('确定要取消此预约吗？')) return;
+
+      const result = await api.adminCancelReservation(id);
+      if (result.success) {
+        alert('预约已取消');
+        await refreshData();
+      } else {
+        alert('取消失败：' + result.error);
+      }
+    };
+
+    // 管理员：通过审批
+    const approveReservation = async (id) => {
+      if (!confirm('确定要通过此预约审批吗？')) return;
+
+      const result = await api.approveReservation(id);
+      if (result.success) {
+        alert('审批已通过');
+        await refreshData();
+      } else {
+        alert('审批失败：' + result.error);
+      }
+    };
+
+    // 管理员：驳回审批
+    const rejectReservation = async (id) => {
+      const reason = prompt('请输入驳回原因（可选）：');
+      // 如果用户点击取消，prompt返回null
+      if (reason === null) return;
+
+      const result = await api.rejectReservation(id, reason);
+      if (result.success) {
+        alert('预约已驳回');
+        await refreshData();
+      } else {
+        alert('驳回失败：' + result.error);
+      }
+    };
+
+    // 管理员：核实未到场（扣信誉分）
+    const markNoShow = async (id) => {
+      if (!confirm(`确认该学生未到场？将扣除 ${creditPenalty.value} 分信誉分，该操作不可撤销。`)) return;
+
+      const result = await api.markNoShow(id);
+      if (result.success) {
+        alert(result.message || '已核实未到场');
+        await refreshData();
+      } else {
+        alert('核实失败：' + result.error);
+      }
+    };
+
+    // ============ 通知中心 ============
+
+    // 加载通知列表与未读数
+    const loadNotifications = async () => {
+      if (!currentUser.value) return;
+      try {
+        const nRes = await api.getNotifications(currentUser.value.id);
+        if (nRes.success) notifications.value = nRes.notifications;
+        const uRes = await api.getUnreadCount(currentUser.value.id);
+        if (uRes.success) unreadCount.value = uRes.count;
+      } catch (e) {
+        console.error('加载通知失败', e);
+      }
+    };
+
+    // 展开 / 收起通知面板
+    const toggleNotifications = async () => {
+      showNotifications.value = !showNotifications.value;
+      if (showNotifications.value) await loadNotifications();
+    };
+
+    // 点击单条通知 → 标记已读
+    const readNotification = async (n) => {
+      if (!n.read) {
+        await api.markNotificationRead(n.id);
+        await loadNotifications();
+      }
+    };
+
+    // 全部标记已读
+    const readAllNotifications = async () => {
+      await api.markAllRead(currentUser.value.id);
+      await loadNotifications();
+    };
+
+    // 手动检查「即将开始」提醒（演示用，扫描未来 24 小时）
+    const triggerUpcomingCheck = async () => {
+      const res = await api.checkUpcoming(1440);
+      await loadNotifications();
+      alert(res.created > 0 ? `已生成 ${res.created} 条开场提醒！` : '当前没有即将开始的预约');
+    };
+
+    // 相对时间格式化
+    const formatTime = (iso) => {
+      const d = new Date(iso);
+      const diff = (Date.now() - d.getTime()) / 1000;
+      if (diff < 60) return '刚刚';
+      if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前';
+      if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
+      return d.toLocaleString('zh-CN');
+    };
+
+    // 通知类型 → 图标
+    const getNotificationIcon = (type) => {
+      const icons = {
+        reservation_created: '✅',
+        pending_approval: '⏳',
+        reservation_approved: '✅',
+        reservation_rejected: '🚫',
+        reservation_cancelled: '❌',
+        upcoming: '⏰',
+        system: '📢'
+      };
+      return icons[type] || '🔔';
+    };
+
+    // ============ 报表导出 ============
+
+    const exportReservations = () => {
+      window.location.href = '/api/admin/export/reservations';
+    };
+
+    const exportStatistics = () => {
+      window.location.href = '/api/admin/export/statistics';
+    };
+
+    // ============ 生命周期 ============
+    onMounted(async () => {
+      // 检查是否已登录
+      const savedUser = localStorage.getItem('user');
+      if (savedUser) {
+        try {
+          currentUser.value = JSON.parse(savedUser);
+          await loadDataAfterLogin();
+        } catch (e) {
+          localStorage.removeItem('user');
+        }
+      }
+
+      // 初始化示例数据
+      try {
+        await api.initDemo();
+      } catch (e) {
+        console.log('示例数据已存在');
+      }
+    });
+
+    return {
+      // 状态
+      currentUser,
+      loading,
+      error,
+
+      // 登录注册
+      loginMode,
+      loginForm,
+      registerForm,
+      handleLogin,
+      handleRegister,
+      handleLogout,
+      enterGuestMode,
+
+      // 场地
+      venues,
+
+      // 信誉分
+      studentCredit,
+      creditMax,
+      creditLine,
+      creditPenalty,
+
+      // 学生
+      studentTab,
+      switchStudentTab,
+      filterDate,
+      filterVenue,
+      availableSlots,
+      myReservations,
+      showModal,
+      selectedSlot,
+      reserveForm,
+      openReserveModal,
+      confirmReserve,
+      closeModal,
+      cancelMyReservation,
+      checkIn,
+      checkOut,
+      loadTimeSlots,
+
+      // 管理员
+      showAllReservations,
+      allReservations,
+      statistics,
+      refreshData,
+      venueSettings,
+      saveVenueLocation,
+      openBaiduPicker,
+      closeMapPicker,
+      showMapPicker,
+      pickerVenue,
+      pickerStatus,
+      toggleAllReservations,
+      cancelReservation,
+      approveReservation,
+      rejectReservation,
+      markNoShow,
+      adminCheckIn,
+      adminCheckOut,
+      getStatusClass,
+      getCheckInStatus,
+
+      // 通知中心
+      notifications,
+      unreadCount,
+      showNotifications,
+      toggleNotifications,
+      readNotification,
+      readAllNotifications,
+      triggerUpcomingCheck,
+      formatTime,
+      getNotificationIcon,
+
+      // 报表导出
+      exportReservations,
+      exportStatistics,
+
+      // 工具
+      today,
+      getStatusText
+    };
+  }
+}).mount('#app');

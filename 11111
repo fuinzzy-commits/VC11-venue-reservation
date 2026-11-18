@@ -1,0 +1,14 @@
+d:/工具/corebuddy/1/
+├── server.js              # Express后端（AI代理）
+├── package.json
+├── .env.example           # 环境变量模板
+├── .env                   # 实际配置文件（需自行填写密钥）
+├── start.bat              # Windows启动脚本
+├── start.sh               # Linux/Mac启动脚本
+├── README.md              # 项目文档
+└── public/
+    ├── index.html         # 单页应用
+    ├── css/
+    │   └── style.css      # 响应式样式
+    └── js/
+        └── app.js         # Vue 3应用逻辑

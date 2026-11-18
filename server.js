@@ -1,0 +1,1545 @@
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+// 加载 .env 环境变量（不覆盖已存在的）
+try {
+  fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(line => {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim();
+  });
+} catch (e) { /* 无 .env 文件时忽略 */ }
+
+// 口令哈希：scrypt 加盐存储，兼容旧明文数据（登录时自动升级为哈希）
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  return `scrypt$${salt}$${hash}`;
+}
+
+function verifyPassword(pw, stored) {
+  if (typeof stored !== 'string') return false;
+  if (stored.startsWith('scrypt$')) {
+    const [, salt, hash] = stored.split('$');
+    if (!salt || !hash) return false;
+    const test = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+    return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(test, 'hex'));
+  }
+  // 旧明文数据：比对成功后由调用方升级为哈希
+  return pw === stored;
+}
+
+const app = express();
+const PORT = process.env.PORT || 3001;
+
+app.use(cors());
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+// 数据文件路径
+const DATA_FILE = path.join(__dirname, 'data.json');
+
+// 初始化数据结构
+const defaultData = {
+  users: [],
+  venues: [
+    { id: 1, name: '羽毛球馆', description: '标准羽毛球场', capacity: 4 },
+    { id: 2, name: '游泳馆', description: '室内游泳池', capacity: 20 },
+    { id: 3, name: '瑜伽室', description: '瑜伽练习室', capacity: 15 },
+    { id: 4, name: '篮球馆', description: '标准篮球场', capacity: 10 },
+    { id: 5, name: '乒乓球馆', description: '乒乓球台场地', capacity: 4 }
+  ],
+  timeSlots: [],
+  reservations: [],
+  notifications: []
+};
+
+// 加载数据（每次请求都重新加载，确保数据最新）
+function loadData() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const content = fs.readFileSync(DATA_FILE, 'utf8');
+      const data = JSON.parse(content);
+      // 兼容旧版本数据文件：补齐新增字段
+      if (!data.notifications) data.notifications = [];
+      if (Array.isArray(data.venues)) {
+        data.venues.forEach(v => {
+          if (v.latitude === undefined) v.latitude = null;
+          if (v.longitude === undefined) v.longitude = null;
+          if (v.checkin_radius === undefined) v.checkin_radius = 200;
+        });
+      }
+      return data;
+    } else {
+      const newData = JSON.parse(JSON.stringify(defaultData));
+      return newData;
+    }
+  } catch (error) {
+    console.error('❌ 数据加载失败:', error.message);
+    return JSON.parse(JSON.stringify(defaultData));
+  }
+}
+
+// ============ 通知模块 ============
+
+// 通知类型
+const NOTIFY = {
+  CREATED: 'reservation_created',     // 预约成功（已废弃，改为待审批）
+  PENDING_APPROVAL: 'pending_approval', // 待审批通知
+  APPROVED: 'reservation_approved',   // 预约已通过
+  REJECTED: 'reservation_rejected',   // 预约已驳回
+  CANCELLED: 'reservation_cancelled', // 预约取消
+  UPCOMING: 'upcoming',               // 即将开始提醒
+  SYSTEM: 'system',                   // 系统公告
+  CHECKIN: 'checkin',                 // 入场核验
+  CHECKOUT: 'checkout',               // 离场核验
+  OVERTIME_PENALTY: 'overtime_penalty' // 超时扣分
+};
+
+// 生成通知（userId 传 null 表示广播给所有用户）
+function createNotification(data, userId, type, title, content) {
+  const notification = {
+    id: Date.now() + Math.random(),
+    user_id: userId,
+    type,
+    title,
+    content,
+    read: false,
+    created_at: new Date().toISOString()
+  };
+  data.notifications.push(notification);
+  return notification;
+}
+
+// 检查「即将开始」的预约并生成提醒（同一预约仅提醒一次）
+function checkUpcomingReservations(minutesAhead = 60) {
+  const data = loadData();
+  const now = new Date();
+  let created = 0;
+
+  data.reservations.forEach(r => {
+    if (r.status !== 'approved') return;
+
+    const timeSlot = data.timeSlots.find(t => t.id === r.time_slot_id);
+    if (!timeSlot) return;
+
+    // 解析开始时刻，例如 "08:00-09:00" → "08:00"，统一按 UTC 计算，与 toISOString 保持一致
+    const startStr = timeSlot.time_slot.split('-')[0];
+    const startTime = new Date(`${timeSlot.date}T${startStr}:00Z`);
+
+    const diffMinutes = (startTime - now) / 60000;
+    // 只提醒「尚未开始」且「即将开始」的预约
+    if (diffMinutes <= 0 || diffMinutes > minutesAhead) return;
+
+    // 去重：该预约已提醒过则跳过
+    const alreadyNotified = data.notifications.some(n =>
+      n.reservation_id === r.id && n.type === NOTIFY.UPCOMING
+    );
+    if (alreadyNotified) return;
+
+    const venue = data.venues.find(v => v.id === r.venue_id);
+    const notif = createNotification(
+      data,
+      r.user_id,
+      NOTIFY.UPCOMING,
+      '运动即将开始',
+      `您在「${venue ? venue.name : '场地'}」的预约将于 ${timeSlot.date} ${timeSlot.time_slot} 开始，请提前到场做准备。`
+    );
+    notif.reservation_id = r.id;
+    created++;
+  });
+
+  if (created > 0) saveData(data);
+  return created;
+}
+
+// 定时提醒任务：每 30 分钟自动检查
+setInterval(() => {
+  try {
+    const count = checkUpcomingReservations(60);
+    if (count > 0) console.log(`🔔 已生成 ${count} 条「即将开始」提醒`);
+  } catch (e) {
+    console.error('[提醒任务] 异常:', e.message);
+  }
+}, 30 * 60 * 1000);
+
+// 保存数据
+function saveData(dataToSave) {
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(dataToSave, null, 2));
+  } catch (error) {
+    console.error('❌ 数据保存失败:', error.message);
+  }
+}
+
+// ============ 信誉分模块 ============
+const CREDIT_MAX = 10;                 // 满分
+const CREDIT_AUTO_APPROVE_LINE = 6;    // 低于该分数自动驳回，否则自动通过
+const CREDIT_NO_SHOW_PENALTY = 2;      // 一次未到场扣分
+const CREDIT_OVERTIME_PENALTY = 1;     // 一次超时使用扣分
+const MAX_ACCOUNTS_PER_STUDENT_ID = 2; // 同一学号最多注册账号数
+
+function currentMonthKey() {
+  return new Date().toISOString().slice(0, 7); // YYYY-MM
+}
+
+// 每月重置信誉分（跨月后首次访问时触发）
+function ensureMonthlyCreditReset(data) {
+  const month = currentMonthKey();
+  let changed = false;
+
+  (data.users || []).forEach(u => {
+    if (u.role !== 'student') return;
+
+    if (typeof u.credit !== 'number') {
+      u.credit = CREDIT_MAX;
+      changed = true;
+    }
+    if (!u.credit_month) {
+      u.credit_month = month;
+      changed = true;
+      return;
+    }
+    if (u.credit_month !== month) {
+      u.credit = CREDIT_MAX;
+      u.credit_month = month;
+      u.credit_reset_at = new Date().toISOString();
+      changed = true;
+    }
+  });
+
+  return changed;
+}
+
+// 同一学号已注册的学生账号数
+function countAccountsByStudentId(data, studentId) {
+  const sid = String(studentId || '').trim();
+  return (data.users || []).filter(
+    u => u.role === 'student' && String(u.student_id || '').trim() === sid
+  ).length;
+}
+
+// 维护时间段：去重 + 补齐未来7天
+// 每次启动都执行，防止历史数据产生重复
+function generateTimeSlots() {
+  const data = loadData();
+  const today = new Date();
+  const timeSlotsConfig = ['08:00-09:00', '09:00-10:00', '10:00-11:00', '14:00-15:00', '15:00-16:00', '16:00-17:00', '17:00-18:00', '18:00-19:00', '19:00-20:00', '20:00-21:00'];
+
+  // 收集被预约引用的 timeSlot id（去重时优先保留这些记录，避免预约丢失关联）
+  const usedSlotIds = new Set(data.reservations.map(r => r.time_slot_id));
+
+  // 1. 去重：按 (venue_id, date, time_slot) 分组，每组只保留一条
+  const slotMap = new Map();
+  let removedCount = 0;
+
+  for (const slot of data.timeSlots) {
+    const key = `${slot.venue_id}|${slot.date}|${slot.time_slot}`;
+    if (!slotMap.has(key)) {
+      slotMap.set(key, slot);
+    } else {
+      removedCount++;
+      const kept = slotMap.get(key);
+      // 若当前记录被预约引用而保留的没有，则保留被引用的那条
+      if (usedSlotIds.has(slot.id) && !usedSlotIds.has(kept.id)) {
+        slotMap.set(key, slot);
+      }
+    }
+  }
+  data.timeSlots = Array.from(slotMap.values());
+
+  // 2. 补齐未来7天缺失的时间段
+  let addedCount = 0;
+  for (let i = 0; i < 7; i++) {
+    const date = new Date(today);
+    date.setDate(today.getDate() + i);
+    const dateStr = date.toISOString().split('T')[0];
+
+    data.venues.forEach(venue => {
+      timeSlotsConfig.forEach(slotName => {
+        const key = `${venue.id}|${dateStr}|${slotName}`;
+        if (!slotMap.has(key)) {
+          const newSlot = {
+            id: Date.now() + Math.random(),
+            venue_id: venue.id,
+            date: dateStr,
+            time_slot: slotName,
+            capacity: venue.capacity,
+            price: venue.capacity <= 4 ? 20 : 30
+          };
+          data.timeSlots.push(newSlot);
+          slotMap.set(key, newSlot);
+          addedCount++;
+        }
+      });
+    });
+  }
+
+  if (removedCount > 0) console.log(`🧹 合并了 ${removedCount} 个重复时间段`);
+  if (addedCount > 0) console.log(`🔄 生成了 ${addedCount} 个新时间段`);
+  if (removedCount > 0 || addedCount > 0) saveData(data);
+}
+
+// 启动时生成时间段
+generateTimeSlots();
+
+// 启动时补齐/重置信誉分（兼容旧数据）
+try {
+  const bootData = loadData();
+  if (ensureMonthlyCreditReset(bootData)) saveData(bootData);
+} catch (e) {
+  console.error('[信誉分初始化] 异常:', e.message);
+}
+
+// ============ API 路由 ============
+
+// 健康检查
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// 前端配置：百度地图 AK（在 .env 中配置 BAIDU_MAP_AK，JS API AK 本就公开可见）
+app.get('/api/config/baidu-map', (req, res) => {
+  res.json({ success: true, ak: process.env.BAIDU_MAP_AK || '' });
+});
+
+// 用户注册
+app.post('/api/register', (req, res) => {
+  try {
+    const data = loadData();
+    const { username, password, name, student_id, phone } = req.body;
+
+    if (!username || !password || !name) {
+      return res.status(400).json({ error: '用户名、密码、姓名为必填项' });
+    }
+
+    // 检查用户名是否已存在
+    const existingUser = data.users.find(u => u.username === username);
+    if (existingUser) {
+      return res.status(400).json({ error: '用户名已存在' });
+    }
+
+    // 判断角色：使用admin用户名则分配管理员角色
+    const role = username === (process.env.ADMIN_USERNAME || 'admin') ? 'admin' : 'student';
+    const sid = String(student_id || '').trim();
+
+    // 学生注册必须填写学号，且同一学号最多 2 个账号
+    if (role === 'student') {
+      if (!sid) {
+        return res.status(400).json({ error: '学号为必填项' });
+      }
+      if (!/^[0-9A-Za-z_-]{4,20}$/.test(sid)) {
+        return res.status(400).json({ error: '学号格式不正确（4-20 位字母、数字、下划线或短横线）' });
+      }
+      const used = countAccountsByStudentId(data, sid);
+      if (used >= MAX_ACCOUNTS_PER_STUDENT_ID) {
+        return res.status(400).json({
+          error: `该学号最多注册 ${MAX_ACCOUNTS_PER_STUDENT_ID} 个账号（已注册 ${used} 个）`
+        });
+      }
+    }
+
+    const newUser = {
+      id: Date.now() + Math.random(),
+      username,
+      password: hashPassword(password),
+      role,
+      name,
+      student_id: sid,
+      phone: phone || '',
+      credit: CREDIT_MAX,
+      credit_month: currentMonthKey(),
+      created_at: new Date().toISOString()
+    };
+
+    data.users.push(newUser);
+    saveData(data);
+
+    res.json({
+      success: true,
+      user: {
+        id: newUser.id,
+        username: newUser.username,
+        role: newUser.role,
+        name: newUser.name,
+        student_id: newUser.student_id,
+        credit: newUser.credit
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 用户登录
+app.post('/api/login', (req, res) => {
+  try {
+    const data = loadData();
+    const { username, password } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({ error: '用户名和密码不能为空' });
+    }
+
+    // 跨月首次访问时重置信誉分
+    if (ensureMonthlyCreditReset(data)) saveData(data);
+
+    const user = data.users.find(u => u.username === username);
+
+    if (!user || !verifyPassword(password, user.password)) {
+      return res.status(401).json({ error: '用户名或密码错误' });
+    }
+
+    // 旧明文口令自动升级为哈希存储
+    if (!user.password.startsWith('scrypt$')) {
+      user.password = hashPassword(password);
+      saveData(data);
+    }
+
+    res.json({
+      success: true,
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        name: user.name,
+        student_id: user.student_id || '',
+        credit: user.role === 'student' ? (typeof user.credit === 'number' ? user.credit : CREDIT_MAX) : null
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 获取所有场地
+app.get('/api/venues', (req, res) => {
+  try {
+    const data = loadData();
+    res.json({ success: true, venues: data.venues });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 计算两个经纬度坐标之间的距离（米），Haversine 公式
+function getDistanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = d => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// 管理员：配置场地定位（经纬度与核验半径）
+// 坐标支持两种传法：latitude/longitude 分开传；或 coords 合并传（"经度,纬度"，与百度拾取坐标系统显示一致）
+app.put('/api/venues/:id/location', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { user_id, coords, latitude, longitude, checkin_radius } = req.body;
+
+    const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
+    if (!admin) {
+      return res.status(403).json({ error: '仅管理员可配置场地定位' });
+    }
+
+    const venue = data.venues.find(v => v.id === id);
+    if (!venue) {
+      return res.status(404).json({ error: '场地不存在' });
+    }
+
+    let lat = parseFloat(latitude);
+    let lng = parseFloat(longitude);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      // 解析合并坐标（支持中英文逗号、空格分隔）
+      const parts = typeof coords === 'string' ? coords.split(/[,，\s]+/).map(Number) : [];
+      if (parts.length < 2 || parts.some(Number.isNaN)) {
+        return res.status(400).json({ error: '坐标格式无效，示例：114.345678,22.712345（经度,纬度）' });
+      }
+      const [a, b] = parts;
+      if (Math.abs(a) > 90) { lng = a; lat = b; }      // 经度在前（百度拾取格式）
+      else if (Math.abs(b) > 90) { lat = a; lng = b; } // 顺序粘贴反了，自动纠正
+      else { lng = a; lat = b; }                       // 均在 ±90 内，默认按"经度,纬度"
+    }
+    const radius = parseInt(checkin_radius, 10);
+    if (Number.isNaN(lat) || lat < -90 || lat > 90) {
+      return res.status(400).json({ error: '纬度无效（-90 ~ 90）' });
+    }
+    if (Number.isNaN(lng) || lng < -180 || lng > 180) {
+      return res.status(400).json({ error: '经度无效（-180 ~ 180）' });
+    }
+    if (Number.isNaN(radius) || radius < 20 || radius > 5000) {
+      return res.status(400).json({ error: '核验半径需在 20 ~ 5000 米之间' });
+    }
+
+    venue.latitude = lat;
+    venue.longitude = lng;
+    venue.checkin_radius = radius;
+    saveData(data);
+
+    res.json({ success: true, venue, message: `已保存「${venue.name}」定位配置` });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 获取可预约的时间段
+app.get('/api/time-slots', (req, res) => {
+  try {
+    const data = loadData();
+    const { date, venue_id } = req.query;
+    let slots = data.timeSlots;
+
+    if (date) {
+      slots = slots.filter(s => s.date === date);
+    }
+
+    if (venue_id) {
+      slots = slots.filter(s => s.venue_id == venue_id);
+    }
+
+    // 已结束的时间段不再展示
+    const nowTs = new Date();
+    slots = slots.filter(s => {
+      const end = new Date(`${s.date}T${s.time_slot.split('-')[1]}:00`);
+      return end > nowTs;
+    });
+
+    // 计算每个时间段的已预约数量（已通过 + 历史 confirmed 占用名额）
+    const slotsWithBooking = slots.map(slot => {
+      const bookedCount = data.reservations.filter(r =>
+        r.time_slot_id === slot.id &&
+        (r.status === 'approved' || r.status === 'confirmed')
+      ).length;
+
+      const pendingCount = data.reservations.filter(r =>
+        r.time_slot_id === slot.id &&
+        r.status === 'pending'
+      ).length;
+
+      const venue = data.venues.find(v => v.id === slot.venue_id);
+
+      return {
+        ...slot,
+        venue_name: venue ? venue.name : '未知场地',
+        capacity: slot.capacity,
+        available: slot.capacity - bookedCount,
+        pending_count: pendingCount
+      };
+    });
+
+    // 按日期和时间排序
+    slotsWithBooking.sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return a.time_slot.localeCompare(b.time_slot);
+    });
+
+    res.json({ success: true, slots: slotsWithBooking });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生：获取我的预约
+app.get('/api/reservations/my', (req, res) => {
+  try {
+    const data = loadData();
+    const userId = req.query.user_id;
+
+    // 验证 user_id 参数
+    if (!userId) {
+      return res.status(400).json({ error: '缺少 user_id 参数' });
+    }
+
+    // 月度信誉分重置
+    if (ensureMonthlyCreditReset(data)) saveData(data);
+
+    const user = data.users.find(u => u.id == userId);
+
+    const reservations = data.reservations
+      .filter(r => r.user_id == userId)
+      .map(r => {
+        const venue = data.venues.find(v => v.id === r.venue_id);
+        const timeSlot = data.timeSlots.find(ts => ts.id === r.time_slot_id);
+        return {
+          ...r,
+          venue_name: venue ? venue.name : '未知场地',
+          date: timeSlot ? timeSlot.date : '',
+          time_slot: timeSlot ? timeSlot.time_slot : ''
+        };
+      })
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    res.json({
+      success: true,
+      credit: user ? (typeof user.credit === 'number' ? user.credit : CREDIT_MAX) : null,
+      credit_month: user ? user.credit_month : null,
+      credit_max: CREDIT_MAX,
+      credit_line: CREDIT_AUTO_APPROVE_LINE,
+      credit_penalty: CREDIT_NO_SHOW_PENALTY,
+      reservations
+    });
+  } catch (error) {
+    console.error('[我的预约] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生：创建预约
+app.post('/api/reservations', (req, res) => {
+  try {
+    const data = loadData();
+    const { user_id, venue_id, date, time_slot, remark } = req.body;
+
+    if (!user_id || !venue_id || !date || !time_slot) {
+      return res.status(400).json({ error: '用户ID、场地ID、日期、时间段为必填项' });
+    }
+
+    // 查找时间段
+    const timeSlot = data.timeSlots.find(s =>
+      s.venue_id == venue_id &&
+      s.date === date &&
+      s.time_slot === time_slot
+    );
+
+    if (!timeSlot) {
+      return res.status(400).json({ error: '该时间段不存在' });
+    }
+
+    // 已结束的时间段不可预约
+    const slotEnd = new Date(`${timeSlot.date}T${timeSlot.time_slot.split('-')[1]}:00`);
+    if (slotEnd <= new Date()) {
+      return res.status(400).json({ error: '该时间段已结束，无法预约' });
+    }
+
+    // 检查是否已满（approved 为已通过；confirmed 为历史数据，等同已通过）
+    const bookedCount = data.reservations.filter(r =>
+      r.time_slot_id === timeSlot.id &&
+      (r.status === 'approved' || r.status === 'confirmed')
+    ).length;
+
+    if (bookedCount >= timeSlot.capacity) {
+      return res.status(400).json({ error: '该时间段已约满' });
+    }
+
+    // 检查用户是否已预约该时间段（已通过不可重复提交）
+    const existing = data.reservations.find(r =>
+      r.user_id == user_id &&
+      r.time_slot_id === timeSlot.id &&
+      (r.status === 'pending' || r.status === 'approved' || r.status === 'confirmed')
+    );
+
+    if (existing) {
+      return res.status(400).json({
+        error: existing.status === 'pending' ? '您已提交该时间段的申请，正在审批中' : '您已预约了该时间段'
+      });
+    }
+
+    // 信誉分月度重置
+    ensureMonthlyCreditReset(data);
+
+    const user = data.users.find(u => u.id == user_id);
+    if (!user) {
+      return res.status(400).json({ error: '用户不存在' });
+    }
+    const credit = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
+
+    // 信誉分自动审批：低于 6 分自动驳回，否则自动通过
+    const autoApproved = credit >= CREDIT_AUTO_APPROVE_LINE;
+    const nowIso = new Date().toISOString();
+
+    const newReservation = {
+      id: Date.now() + Math.random(),
+      user_id,
+      venue_id,
+      time_slot_id: timeSlot.id,
+      status: autoApproved ? 'approved' : 'rejected',
+      auto_decided: true,
+      credit_at_decision: credit,
+      remark: remark || '',
+      created_at: nowIso,
+      checked_in_at: null,      // 入场核验时间
+      checked_out_at: null,     // 离场核验时间
+      overtime_penalty: false,  // 是否超时扣分
+      ...(autoApproved
+        ? { approved_at: nowIso }
+        : {
+            rejected_at: nowIso,
+            reject_reason: `信誉分不足（当前 ${credit} 分，低于 ${CREDIT_AUTO_APPROVE_LINE} 分），系统自动驳回`
+          })
+    };
+
+    data.reservations.push(newReservation);
+
+    const venueOfReserve = data.venues.find(v => v.id == venue_id);
+    const venueName = venueOfReserve ? venueOfReserve.name : '场地';
+
+    if (autoApproved) {
+      createNotification(
+        data,
+        user_id,
+        NOTIFY.APPROVED,
+        '预约已通过',
+        `您在「${venueName}」${date} ${time_slot} 的预约已自动通过（信誉分 ${credit} 分）。请准时到场。`
+      );
+    } else {
+      createNotification(
+        data,
+        user_id,
+        NOTIFY.REJECTED,
+        '预约被驳回',
+        `您在「${venueName}」${date} ${time_slot} 的预约被系统自动驳回：信誉分不足（当前 ${credit} 分，低于 ${CREDIT_AUTO_APPROVE_LINE} 分）。请按时到场以恢复信誉分。`
+      );
+    }
+
+    saveData(data);
+
+    res.json({
+      success: true,
+      auto_approved: autoApproved,
+      credit,
+      reservation: newReservation,
+      message: autoApproved ? '预约已自动通过' : '信誉分不足，预约申请已自动驳回'
+    });
+  } catch (error) {
+    console.error('[创建预约] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生：取消预约（审批中的预约为「撤销申请」）
+app.post('/api/reservations/:id/cancel', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { user_id } = req.body;
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    if (reservation.user_id !== user_id) {
+      return res.status(403).json({ error: '无权限取消此预约' });
+    }
+
+    if (reservation.status === 'cancelled' || reservation.status === 'rejected') {
+      return res.status(400).json({ error: '该预约已结束，无法取消' });
+    }
+
+    const wasPending = reservation.status === 'pending';
+    data.reservations[reservationIndex].status = 'cancelled';
+    data.reservations[reservationIndex].cancelled_at = new Date().toISOString();
+
+    // 生成「预约已取消 / 申请已撤销」通知
+    const slotCancelled = data.timeSlots.find(t => t.id === reservation.time_slot_id);
+    const venueCancelled = data.venues.find(v => v.id === reservation.venue_id);
+    createNotification(
+      data,
+      user_id,
+      NOTIFY.CANCELLED,
+      wasPending ? '申请已撤销' : '预约已取消',
+      wasPending
+        ? `您撤销了「${venueCancelled ? venueCancelled.name : '场地'}」${slotCancelled ? slotCancelled.date + ' ' + slotCancelled.time_slot : ''}的预约申请。`
+        : `您取消了「${venueCancelled ? venueCancelled.name : '场地'}」${slotCancelled ? slotCancelled.date + ' ' + slotCancelled.time_slot : ''}的预约。`
+    );
+
+    saveData(data);
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：获取所有预约
+app.get('/api/admin/reservations', (req, res) => {
+  try {
+    const data = loadData();
+    if (ensureMonthlyCreditReset(data)) saveData(data);
+    const { date } = req.query;
+    let reservations = data.reservations.filter(r => r.status !== 'cancelled');
+
+    if (date) {
+      reservations = reservations.filter(r => {
+        const timeSlot = data.timeSlots.find(ts => ts.id === r.time_slot_id);
+        return timeSlot && timeSlot.date === date;
+      });
+    }
+
+    const result = reservations.map(r => {
+      const user = data.users.find(u => u.id === r.user_id);
+      const venue = data.venues.find(v => v.id === r.venue_id);
+      const timeSlot = data.timeSlots.find(ts => ts.id === r.time_slot_id);
+
+      return {
+        ...r,
+        user_name: user ? user.name : '未知用户',
+        student_id: user ? user.student_id : '',
+        phone: user ? user.phone : '',
+        credit: user && typeof user.credit === 'number' ? user.credit : CREDIT_MAX,
+        no_show: !!r.no_show,
+        venue_name: venue ? venue.name : '未知场地',
+        date: timeSlot ? timeSlot.date : '',
+        time_slot: timeSlot ? timeSlot.time_slot : ''
+      };
+    });
+
+    result.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    res.json({ success: true, reservations: result });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：获取统计数据
+app.get('/api/admin/statistics', (req, res) => {
+  try {
+    const data = loadData();
+    if (ensureMonthlyCreditReset(data)) saveData(data);
+    const today = new Date().toISOString().split('T')[0];
+
+    // 已通过（含历史 confirmed 数据）
+    const isApproved = (r) => r.status === 'approved' || r.status === 'confirmed';
+
+    const totalReservations = data.reservations.filter(isApproved).length;
+
+    const todayReservations = data.reservations.filter(r => {
+      if (!isApproved(r)) return false;
+      const timeSlot = data.timeSlots.find(ts => ts.id === r.time_slot_id);
+      return timeSlot && timeSlot.date === today;
+    }).length;
+
+    const pendingReservations = data.reservations.filter(r => r.status === 'pending').length;
+    const noShowReservations = data.reservations.filter(r => r.no_show).length;
+    const overtimeReservations = data.reservations.filter(r => r.overtime_penalty).length;
+
+    // 学生信誉分概览
+    const studentUsers = data.users.filter(u => u.role === 'student');
+    const avgCredit = studentUsers.length
+      ? Number((studentUsers.reduce((sum, u) => sum + (typeof u.credit === 'number' ? u.credit : CREDIT_MAX), 0) / studentUsers.length).toFixed(1))
+      : CREDIT_MAX;
+    const lowCreditCount = studentUsers.filter(u => (typeof u.credit === 'number' ? u.credit : CREDIT_MAX) < CREDIT_AUTO_APPROVE_LINE).length;
+
+    const venueStats = data.venues.map(venue => {
+      const reservationCount = data.reservations.filter(r => {
+        if (!isApproved(r)) return false;
+        const timeSlot = data.timeSlots.find(ts => ts.id === r.time_slot_id);
+        return timeSlot && timeSlot.venue_id === venue.id;
+      }).length;
+
+      return {
+        name: venue.name,
+        capacity: venue.capacity,
+        reservation_count: reservationCount
+      };
+    });
+
+    res.json({
+      success: true,
+      statistics: {
+        totalReservations,
+        todayReservations,
+        pendingReservations,
+        noShowReservations,
+        overtimeReservations,
+        avgCredit,
+        lowCreditCount,
+        creditLine: CREDIT_AUTO_APPROVE_LINE,
+        creditMax: CREDIT_MAX,
+        creditPenalty: CREDIT_NO_SHOW_PENALTY,
+        venueStats
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：取消预约
+app.post('/api/admin/reservations/:id/cancel', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { reason } = req.body;
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const targetReservation = data.reservations[reservationIndex];
+    targetReservation.status = 'cancelled';
+
+    // 通知被取消的学生
+    const slotOfTarget = data.timeSlots.find(t => t.id === targetReservation.time_slot_id);
+    const venueOfTarget = data.venues.find(v => v.id === targetReservation.venue_id);
+    createNotification(
+      data,
+      targetReservation.user_id,
+      NOTIFY.CANCELLED,
+      '预约被管理员取消',
+      `您在「${venueOfTarget ? venueOfTarget.name : '场地'}」${slotOfTarget ? slotOfTarget.date + ' ' + slotOfTarget.time_slot : ''}的预约已被管理员取消${reason ? '，原因：' + reason : ''}`
+    );
+
+    saveData(data);
+
+    res.json({ success: true, message: '预约已取消' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：通过预约审批
+app.post('/api/admin/reservations/:id/approve', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    // 只能审批pending状态的预约
+    if (reservation.status !== 'pending') {
+      return res.status(400).json({ error: '只能审批待审批的预约' });
+    }
+
+    // 检查是否已过期
+    const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
+    if (timeSlot) {
+      const slotDate = new Date(timeSlot.date + 'T00:00:00');
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      if (slotDate < today) {
+        return res.status(400).json({ error: '该预约日期已过期，无法审批' });
+      }
+
+      // 检查是否已满（已通过 + 历史 confirmed 占用名额）
+      const approvedCount = data.reservations.filter(r =>
+        r.time_slot_id === timeSlot.id &&
+        (r.status === 'approved' || r.status === 'confirmed')
+      ).length;
+
+      if (approvedCount >= timeSlot.capacity) {
+        return res.status(400).json({ error: '该时间段已约满，无法通过审批' });
+      }
+    }
+
+    // 更新状态为已通过
+    data.reservations[reservationIndex].status = 'approved';
+    data.reservations[reservationIndex].approved_at = new Date().toISOString();
+
+    // 通知学生
+    const venue = data.venues.find(v => v.id === reservation.venue_id);
+    createNotification(
+      data,
+      reservation.user_id,
+      NOTIFY.APPROVED,
+      '预约已通过',
+      `您在「${venue ? venue.name : '场地'}」${timeSlot ? timeSlot.date + ' ' + timeSlot.time_slot : ''}的预约已通过审批。请准时到场！`
+    );
+
+    saveData(data);
+
+    res.json({ success: true, message: '预约已通过审批' });
+  } catch (error) {
+    console.error('[审批通过] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：驳回预约审批
+app.post('/api/admin/reservations/:id/reject', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { reason } = req.body; // 驳回原因（可选）
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    // 只能驳回pending状态的预约
+    if (reservation.status !== 'pending') {
+      return res.status(400).json({ error: '只能驳回待审批的预约' });
+    }
+
+    // 更新状态为已驳回
+    data.reservations[reservationIndex].status = 'rejected';
+    data.reservations[reservationIndex].rejected_at = new Date().toISOString();
+    if (reason) {
+      data.reservations[reservationIndex].reject_reason = reason;
+    }
+
+    // 通知学生
+    const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
+    const venue = data.venues.find(v => v.id === reservation.venue_id);
+    const reasonText = reason ? `，原因：${reason}` : '';
+    createNotification(
+      data,
+      reservation.user_id,
+      NOTIFY.REJECTED,
+      '预约被驳回',
+      `您在「${venue ? venue.name : '场地'}」${timeSlot ? timeSlot.date + ' ' + timeSlot.time_slot : ''}的预约已被驳回${reasonText}。请重新选择时间预约。`
+    );
+
+    saveData(data);
+
+    res.json({ success: true, message: '预约已驳回' });
+  } catch (error) {
+    console.error('[审批驳回] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 管理员：核实未到场并扣除信誉分
+app.post('/api/admin/reservations/:id/no-show', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    if (reservation.status !== 'approved' && reservation.status !== 'confirmed') {
+      return res.status(400).json({ error: '只有已通过的预约才能核实未到场' });
+    }
+    if (reservation.no_show) {
+      return res.status(400).json({ error: '该预约已核实过未到场，请勿重复扣分' });
+    }
+
+    const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
+    if (!timeSlot) {
+      return res.status(400).json({ error: '预约时间段不存在' });
+    }
+
+    // 预约结束后才能核实未到场
+    const endStr = timeSlot.time_slot.split('-')[1];
+    const endTime = new Date(`${timeSlot.date}T${endStr}:00`);
+    if (endTime > new Date()) {
+      return res.status(400).json({ error: '预约尚未结束，暂不能核实未到场' });
+    }
+
+    if (ensureMonthlyCreditReset(data)) { /* 月度重置后再扣分 */ }
+
+    const user = data.users.find(u => u.id === reservation.user_id);
+    if (!user) {
+      return res.status(400).json({ error: '预约用户不存在' });
+    }
+
+    const before = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
+    const after = Math.max(0, before - CREDIT_NO_SHOW_PENALTY);
+    user.credit = after;
+
+    data.reservations[reservationIndex].no_show = true;
+    data.reservations[reservationIndex].no_show_at = new Date().toISOString();
+
+    const venue = data.venues.find(v => v.id === reservation.venue_id);
+    createNotification(
+      data,
+      user.id,
+      NOTIFY.SYSTEM,
+      '未到场扣分',
+      `您在「${venue ? venue.name : '场地'}」${timeSlot.date} ${timeSlot.time_slot} 的预约经核实未到场，扣除 ${CREDIT_NO_SHOW_PENALTY} 分信誉分，当前 ${after} 分。` +
+        (after < CREDIT_AUTO_APPROVE_LINE ? `信誉分低于 ${CREDIT_AUTO_APPROVE_LINE} 分，后续预约将被系统自动驳回。` : '')
+    );
+
+    saveData(data);
+
+    res.json({
+      success: true,
+      credit: after,
+      message: `已核实未到场，扣除 ${CREDIT_NO_SHOW_PENALTY} 分（当前 ${after} 分）`
+    });
+  } catch (error) {
+    console.error('[未到场核实] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生/管理员：入场核验
+app.post('/api/reservations/:id/checkin', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { user_id } = req.body;
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    // 权限检查：只有预约本人或管理员可核验
+    if (reservation.user_id !== user_id) {
+      const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
+      if (!admin) {
+        return res.status(403).json({ error: '无权限核验此预约' });
+      }
+    }
+
+    // 状态检查：只有已通过的预约才能核验入场
+    if (reservation.status !== 'approved' && reservation.status !== 'confirmed') {
+      return res.status(400).json({ error: '只有已通过的预约才能核验入场' });
+    }
+
+    // 防止重复核验
+    if (reservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约已核验入场，请勿重复操作' });
+    }
+
+    // 检查是否在预约时间段内（允许提前30分钟入场，延迟30分钟仍可入场）
+    const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
+    if (!timeSlot) {
+      return res.status(400).json({ error: '预约时间段不存在' });
+    }
+
+    const now = new Date();
+    const startStr = timeSlot.time_slot.split('-')[0];
+    const startTime = new Date(`${timeSlot.date}T${startStr}:00`);
+    const earlyWindow = new Date(startTime.getTime() - 30 * 60 * 1000); // 提前30分钟
+    const lateWindow = new Date(startTime.getTime() + 30 * 60 * 1000);   // 延迟30分钟
+
+    if (now < earlyWindow) {
+      const earliestTime = startTime.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      return res.status(400).json({ error: `尚未到入场时间，该场地最早可于 ${earliestTime} 入场` });
+    }
+    if (now > lateWindow) {
+      return res.status(400).json({ error: '已超过入场时间窗口，无法核验入场' });
+    }
+
+    // 定位核验：学生本人核验时，浏览器定位需在场地配置的范围内（管理员代核验跳过）
+    const isAdminOperator = reservation.user_id !== user_id;
+    const venue = data.venues.find(v => v.id === reservation.venue_id);
+    if (!isAdminOperator && venue && typeof venue.latitude === 'number' && typeof venue.longitude === 'number') {
+      const { latitude, longitude } = req.body;
+      if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+        return res.status(400).json({ error: '定位核验失败：无法获取您的位置，请允许浏览器定位权限后重试' });
+      }
+      const radius = typeof venue.checkin_radius === 'number' && venue.checkin_radius > 0 ? venue.checkin_radius : 200;
+      const distance = getDistanceMeters(latitude, longitude, venue.latitude, venue.longitude);
+      if (distance > radius) {
+        return res.status(400).json({ error: `定位核验失败：您距「${venue.name}」约 ${Math.round(distance)} 米，超出核验范围（${radius} 米），请到达场馆后再核验` });
+      }
+    }
+
+    // 执行核验
+    const nowIso = now.toISOString();
+    data.reservations[reservationIndex].checked_in_at = nowIso;
+
+    const user = data.users.find(u => u.id === reservation.user_id);
+
+    createNotification(
+      data,
+      reservation.user_id,
+      NOTIFY.CHECKIN,
+      '入场核验成功',
+      `您在「${venue ? venue.name : '场地'}」${timeSlot.date} ${timeSlot.time_slot} 的预约已核验入场（${now.toLocaleTimeString('zh-CN', {hour: '2-digit', minute:'2-digit'})}）。请合理使用时间，超时将扣 1 分信誉分。`
+    );
+
+    // 同时给管理员发送通知
+    const admins = data.users.filter(u => u.role === 'admin').map(u => u.id);
+    admins.forEach(adminId => {
+      createNotification(
+        data,
+        adminId,
+        NOTIFY.CHECKIN,
+        '学生入场核验',
+        `${user ? user.name : '未知用户'} 已核验进入「${venue ? venue.name : '场地'}」（${timeSlot.date} ${timeSlot.time_slot}）`
+      );
+    });
+
+    saveData(data);
+
+    res.json({
+      success: true,
+      checked_in_at: nowIso,
+      message: '入场核验成功'
+    });
+  } catch (error) {
+    console.error('[入场核验] 异常:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生/管理员：离场核验（检测超时并扣分）
+app.post('/api/reservations/:id/checkout', (req, res) => {
+  try {
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const { user_id } = req.body;
+
+    const reservationIndex = data.reservations.findIndex(r => r.id === id);
+    if (reservationIndex === -1) {
+      return res.status(404).json({ error: '预约不存在' });
+    }
+
+    const reservation = data.reservations[reservationIndex];
+
+    // 权限检查
+    if (reservation.user_id !== user_id) {
+      const admin = data.users.find(u => u.id === user_id && u.role === 'admin');
+      if (!admin) {
+        return res.status(403).json({ error: '无权限核验此预约' });
+      }
+    }
+
+    // 状态检查：必须已入场但未离场
+    if (!reservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约尚未入场，无法离场核验' });
+    }
+    if (reservation.checked_out_at) {
+      return res.status(400).json({ error: '该预约已离场，请勿重复核验' });
+    }
+
+    const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
+    if (!timeSlot) {
+      return res.status(400).json({ error: '预约时间段不存在' });
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const endStr = timeSlot.time_slot.split('-')[1];
+    const endTime = new Date(`${timeSlot.date}T${endStr}:00`);
+
+    // 获取场地和用户信息（供后续通知使用）
+    const venue = data.venues.find(v => v.id === reservation.venue_id);
+    const user = data.users.find(u => u.id === reservation.user_id);
+
+    // 执行离场核验
+    data.reservations[reservationIndex].checked_out_at = nowIso;
+
+    let overtime = false;
+    let overtimeMinutes = 0;
+    let creditAfter = null;
+
+    // 检测是否超时（超过预约结束时间）
+    if (now > endTime) {
+      overtime = true;
+      overtimeMinutes = Math.floor((now - endTime) / 60000); // 分钟数
+
+      // 应用超时扣分（仅一次超时扣一次分，无论超多久）
+      if (ensureMonthlyCreditReset(data)) { /* 月度重置后再扣分 */ }
+
+      if (user) {
+        const before = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
+        creditAfter = Math.max(0, before - CREDIT_OVERTIME_PENALTY);
+        user.credit = creditAfter;
+
+        data.reservations[reservationIndex].overtime_penalty = true;
+        data.reservations[reservationIndex].overtime_minutes = overtimeMinutes;
+
+        createNotification(
+          data,
+          user.id,
+          NOTIFY.OVERTIME_PENALTY,
+          '超时使用扣分',
+          `您在「${venue ? venue.name : '场地'}」${timeSlot.date} ${timeSlot.time_slot} 的预约超时使用（超时 ${overtimeMinutes} 分钟），扣除 ${CREDIT_OVERTIME_PENALTY} 分信誉分，当前 ${creditAfter} 分。` +
+            (creditAfter < CREDIT_AUTO_APPROVE_LINE ? `信誉分低于 ${CREDIT_AUTO_APPROVE_LINE} 分，后续预约将被系统自动驳回。` : '')
+        );
+      }
+    }
+
+    createNotification(
+      data,
+      reservation.user_id,
+      NOTIFY.CHECKOUT,
+      '离场核验成功',
+      `您在「${venue ? venue.name : '场地'}」${timeSlot.date} ${timeSlot.time_slot} 的预约已核验离场（${now.toLocaleTimeString('zh-CN', {hour: '2-digit', minute:'2-digit'})}）。${overtime ? `⚠️ 超时 ${overtimeMinutes} 分钟，扣除 ${CREDIT_OVERTIME_PENALTY} 分信誉分。` : '感谢您的准时使用！'}`
+    );
+
+    // 管理员通知
+    const admins = data.users.filter(u => u.role === 'admin').map(u => u.id);
+    admins.forEach(adminId => {
+      createNotification(
+        data,
+        adminId,
+        NOTIFY.CHECKOUT,
+        '学生离场核验',
+        `${user ? user.name : '未知用户'} 已离场「${venue ? venue.name : '场地'}」${timeSlot.date} ${timeSlot.time_slot}${overtime ? `（超时 ${overtimeMinutes} 分钟，已扣分）` : ''}`
+      );
+    });
+
+    saveData(data);
+
+    res.json({
+      success: true,
+      checked_out_at: nowIso,
+      overtime,
+      overtime_minutes: overtimeMinutes,
+      credit: creditAfter,
+      message: '离场核验成功' + (overtime ? `，超时 ${overtimeMinutes} 分钟，已扣除 ${CREDIT_OVERTIME_PENALTY} 分` : '')
+    });
+  } catch (error) {
+    console.error('[离场核验] 异常:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============ 通知 API ============
+
+// 获取我的通知（包含系统广播：user_id 为 null 的通知）
+app.get('/api/notifications', (req, res) => {
+  try {
+    const data = loadData();
+    const userId = req.query.user_id;
+    if (!userId) {
+      return res.status(400).json({ error: '缺少 user_id 参数' });
+    }
+
+    const list = data.notifications
+      .filter(n => n.user_id == userId || n.user_id === null)
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    res.json({ success: true, notifications: list });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 获取未读通知数量（用于铃铛红点）
+app.get('/api/notifications/unread-count', (req, res) => {
+  try {
+    const data = loadData();
+    const userId = req.query.user_id;
+    if (!userId) {
+      return res.status(400).json({ error: '缺少 user_id 参数' });
+    }
+
+    const count = data.notifications.filter(n =>
+      (n.user_id == userId || n.user_id === null) && !n.read
+    ).length;
+
+    res.json({ success: true, count });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 标记单条通知为已读
+app.post('/api/notifications/:id/read', (req, res) => {
+  try {
+    const data = loadData();
+    const notif = data.notifications.find(n => n.id == req.params.id);
+    if (!notif) {
+      return res.status(404).json({ error: '通知不存在' });
+    }
+    notif.read = true;
+    saveData(data);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 将某用户的全部通知标记为已读
+app.post('/api/notifications/read-all', (req, res) => {
+  try {
+    const data = loadData();
+    const { user_id } = req.body;
+    if (!user_id) {
+      return res.status(400).json({ error: '缺少 user_id 参数' });
+    }
+
+    data.notifications.forEach(n => {
+      if (n.user_id == user_id || n.user_id === null) n.read = true;
+    });
+    saveData(data);
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 手动触发「即将开始」提醒检查（便于演示，minutes 为提前提醒分钟数）
+app.post('/api/notifications/check-upcoming', (req, res) => {
+  try {
+    const body = req.body || {};
+    const minutes = Number(body.minutes) || 60;
+    const created = checkUpcomingReservations(minutes);
+    res.json({ success: true, created });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============ 报表导出 API ============
+
+// CSV 单元格转义（处理逗号、引号、换行）
+function csvCell(value) {
+  const str = value === undefined || value === null ? '' : String(value);
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+// 发送 CSV 下载（带 UTF-8 BOM，保证 Excel 打开不乱码）
+function sendCsv(res, rows, filename) {
+  const csv = '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.send(csv);
+}
+
+// 导出：预约明细报表
+app.get('/api/admin/export/reservations', (req, res) => {
+  try {
+    const data = loadData();
+    const rows = [['预约ID', '预约人', '学号', '场地', '日期', '时间段', '状态', '是否到场', '信誉分', '备注', '创建时间']];
+
+    data.reservations
+      .slice()
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .forEach(r => {
+        const user = data.users.find(u => u.id === r.user_id);
+        const venue = data.venues.find(v => v.id === r.venue_id);
+        const ts = data.timeSlots.find(t => t.id === r.time_slot_id);
+        rows.push([
+          r.id,
+          user ? user.name : '未知用户',
+          user ? user.student_id || '-' : '-',
+          venue ? venue.name : '未知场地',
+          ts ? ts.date : '',
+          ts ? ts.time_slot : '',
+          ({
+            pending: '审批中',
+            approved: '已通过',
+            rejected: '已驳回',
+            confirmed: '已确认',
+            cancelled: '已取消'
+          })[r.status] || r.status,
+          r.no_show ? '未到场' : (r.status === 'approved' || r.status === 'confirmed' ? '待核实' : '-'),
+          user && typeof user.credit === 'number' ? user.credit : CREDIT_MAX,
+          r.reject_reason ? `${r.remark || '-'}（驳回原因：${r.reject_reason}）` : (r.remark || '-'),
+          new Date(r.created_at).toLocaleString('zh-CN')
+        ]);
+      });
+
+    const filename = `预约明细_${new Date().toISOString().split('T')[0]}.csv`;
+    sendCsv(res, rows, filename);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 导出：统计汇总报表（总览 + 场地维度）
+app.get('/api/admin/export/statistics', (req, res) => {
+  try {
+    const data = loadData();
+    const today = new Date().toISOString().split('T')[0];
+    const approved = data.reservations.filter(r => r.status === 'approved' || r.status === 'confirmed');
+    const pending = data.reservations.filter(r => r.status === 'pending');
+    const rows = [];
+
+    rows.push(['========== 体育馆预约统计报表 ==========']);
+    rows.push(['导出时间', new Date().toLocaleString('zh-CN')]);
+    rows.push([]);
+    rows.push(['---------- 总览指标 ----------']);
+    rows.push(['指标', '数值']);
+    rows.push(['总预约数（已通过）', approved.length]);
+    rows.push(['今日预约数', approved.filter(r => {
+      const ts = data.timeSlots.find(t => t.id === r.time_slot_id);
+      return ts && ts.date === today;
+    }).length]);
+    rows.push(['待审批数', pending.length]);
+    rows.push(['已取消数', data.reservations.filter(r => r.status === 'cancelled').length]);
+    rows.push(['已驳回数', data.reservations.filter(r => r.status === 'rejected').length]);
+    rows.push(['未到场核实数', data.reservations.filter(r => r.no_show).length]);
+    rows.push(['注册用户数', data.users.length]);
+
+    const students = data.users.filter(u => u.role === 'student');
+    const avgCredit = students.length
+      ? (students.reduce((s, u) => s + (typeof u.credit === 'number' ? u.credit : CREDIT_MAX), 0) / students.length).toFixed(1)
+      : CREDIT_MAX;
+    rows.push(['学生平均信誉分', avgCredit]);
+    rows.push([`信誉分低于${CREDIT_AUTO_APPROVE_LINE}分人数`, students.filter(u => (typeof u.credit === 'number' ? u.credit : CREDIT_MAX) < CREDIT_AUTO_APPROVE_LINE).length]);
+    rows.push([]);
+    rows.push(['---------- 场地预约统计 ----------']);
+    rows.push(['场地名称', '容量(人)', '预约次数']);
+
+    data.venues.forEach(venue => {
+      const venueReservations = approved.filter(r => {
+        const ts = data.timeSlots.find(t => t.id === r.time_slot_id);
+        return ts && ts.venue_id === venue.id;
+      });
+      rows.push([venue.name, venue.capacity, venueReservations.length]);
+    });
+
+    const filename = `统计报表_${today}.csv`;
+    sendCsv(res, rows, filename);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 提供示例数据接口（用于演示）
+app.get('/api/demo/init', (req, res) => {
+  try {
+    const data = loadData();
+    // 检查是否已有示例学生
+    const existingStudents = data.users.filter(u => u.username.startsWith('student'));
+    if (existingStudents.length >= 3) {
+      return res.json({ success: true, message: '示例数据已存在' });
+    }
+
+    // 创建示例学生
+    const students = [
+      { username: 'student1', password: '123456', name: '张三', student_id: '2023001', phone: '13800138001' },
+      { username: 'student2', password: '123456', name: '李四', student_id: '2023002', phone: '13800138002' },
+      { username: 'student3', password: '123456', name: '王五', student_id: '2023003', phone: '13800138003' }
+    ];
+
+    students.forEach(s => {
+      if (!data.users.find(u => u.username === s.username)) {
+        data.users.push({
+          id: Date.now() + Math.random(),
+          username: s.username,
+          password: hashPassword(s.password),
+          role: 'student',
+          name: s.name,
+          student_id: s.student_id,
+          phone: s.phone,
+          credit: CREDIT_MAX,
+          credit_month: currentMonthKey(),
+          created_at: new Date().toISOString()
+        });
+      }
+    });
+
+    saveData(data);
+
+    res.json({ success: true, message: '示例数据已初始化' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`\n================================`);
+  console.log(`VC11 体育馆预约系统`);
+  console.log(`运行在 http://localhost:${PORT}`);
+  console.log(`数据文件：${DATA_FILE}`);
+  console.log(`================================\n`);
+});

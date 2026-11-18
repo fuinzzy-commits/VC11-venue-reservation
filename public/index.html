@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>体育馆预约系统 - VC11</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 登录页面 -->
+    <div v-if="!currentUser" class="login-container">
+      <div class="login-box">
+        <h1>🏟️ 体育馆预约系统</h1>
+        <p class="subtitle">VC11 - 自由校园系统</p>
+
+        <div class="tabs">
+          <button :class="{ active: loginMode }" @click="loginMode = true">登录</button>
+          <button :class="{ active: !loginMode }" @click="loginMode = false">注册</button>
+        </div>
+
+        <!-- 登录表单 -->
+        <form v-if="loginMode" @submit.prevent="handleLogin">
+          <input v-model="loginForm.username" placeholder="用户名" required>
+          <input v-model="loginForm.password" type="password" placeholder="密码" required>
+          <button type="submit" :disabled="loading">{{ loading ? '登录中...' : '登录' }}</button>
+          <p class="hint">演示账号：admin（管理员）、student1 ~ student3（学生）</p>
+          <p class="hint">登录密码见项目 README 文档（不在页面展示）</p>
+          <div class="guest-entry">
+            <button type="button" @click="enterGuestMode" class="btn-guest">游客模式浏览（免登录）</button>
+            <p class="hint">游客可查看场地与时段，预约需登录</p>
+          </div>
+        </form>
+
+        <!-- 注册表单 -->
+        <form v-else @submit.prevent="handleRegister">
+          <input v-model="registerForm.username" placeholder="用户名" required>
+          <input v-model="registerForm.password" type="password" placeholder="密码" required>
+          <input v-model="registerForm.name" placeholder="姓名" required>
+          <input v-model="registerForm.student_id"
+                 :placeholder="registerForm.username === 'admin' ? '学号（管理员无需填写）' : '学号（必填）'"
+                 :required="registerForm.username !== 'admin'"
+                 maxlength="20">
+          <input v-model="registerForm.phone" placeholder="手机号（可选）">
+          <button type="submit" :disabled="loading">{{ loading ? '注册中...' : '注册' }}</button>
+          <p class="hint">学生注册必须填写学号；同一学号最多可注册 2 个账号</p>
+        </form>
+
+        <div v-if="error" class="error">{{ error }}</div>
+      </div>
+    </div>
+
+    <!-- 主应用界面 -->
+    <div v-else class="main-container">
+      <!-- 头部 -->
+      <header class="header">
+        <div class="logo">🏟️ 体育馆预约</div>
+        <div class="user-info">
+          <!-- 通知铃铛（游客无通知） -->
+          <div v-if="currentUser.role !== 'guest'" class="notification-bell" @click="toggleNotifications" title="通知中心">
+            <span class="bell-icon">🔔</span>
+            <span v-if="unreadCount > 0" class="notification-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
+          </div>
+
+          <span v-if="currentUser.role === 'student'"
+                class="credit-badge"
+                :class="{ low: studentCredit < creditLine }"
+                title="信誉分满分 10 分，核实未到场扣 2 分，每月自动重置；低于 6 分预约将被自动驳回">
+            信誉分 {{ studentCredit }}/{{ creditMax }}
+          </span>
+          <span v-if="currentUser.role === 'guest'" class="guest-badge">游客模式</span>
+          <span>{{ currentUser.name }} ({{ currentUser.role === 'admin' ? '管理员' : currentUser.role === 'guest' ? '游客' : '学生' }})</span>
+          <button @click="handleLogout" class="btn-small">退出</button>
+
+          <!-- 通知下拉面板 -->
+          <div v-if="showNotifications" class="notification-panel">
+            <div class="notification-header">
+              <h4>通知中心</h4>
+              <div class="notification-actions">
+                <button @click="triggerUpcomingCheck" class="btn-tiny">⏰ 检查提醒</button>
+                <button v-if="unreadCount > 0" @click="readAllNotifications" class="btn-tiny">全部已读</button>
+              </div>
+            </div>
+
+            <div v-if="notifications.length === 0" class="notification-empty">
+              暂无通知
+            </div>
+            <div v-else class="notification-list">
+              <div
+                v-for="n in notifications"
+                :key="n.id"
+                class="notification-item"
+                :class="{ unread: !n.read }"
+                @click="readNotification(n)"
+              >
+                <div class="notification-icon">{{ getNotificationIcon(n.type) }}</div>
+                <div class="notification-body-item">
+                  <div class="notification-title">
+                    {{ n.title }}
+                    <span v-if="!n.read" class="unread-dot"></span>
+                  </div>
+                  <div class="notification-text">{{ n.content }}</div>
+                  <div class="notification-time">{{ formatTime(n.created_at) }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 管理员界面 -->
+      <div v-if="currentUser.role === 'admin'" class="admin-panel">
+        <div class="stats-cards">
+          <div class="stat-card">
+            <div class="stat-value">{{ statistics.totalReservations }}</div>
+            <div class="stat-label">总预约数</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">{{ statistics.todayReservations }}</div>
+            <div class="stat-label">今日预约</div>
+          </div>
+          <div class="stat-card stat-card-pending">
+            <div class="stat-value">{{ statistics.pendingReservations }}</div>
+            <div class="stat-label">待审批</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">{{ statistics.avgCredit }}</div>
+            <div class="stat-label">学生平均信誉分</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">{{ statistics.noShowReservations }}</div>
+            <div class="stat-label">未到场核实</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value">{{ statistics.overtimeReservations }}</div>
+            <div class="stat-label">超时使用</div>
+          </div>
+        </div>
+
+        <div v-if="statistics.lowCreditCount > 0" class="credit-alert">
+          ⚠️ 有 <strong>{{ statistics.lowCreditCount }}</strong> 名学生信誉分低于 {{ statistics.creditLine }} 分，其预约将被自动驳回
+        </div>
+
+        <div class="admin-controls">
+          <button @click="toggleAllReservations" class="btn-primary">
+            {{ showAllReservations ? '隐藏预约列表' : '查看所有预约' }}
+          </button>
+          <button @click="refreshData" class="btn-secondary">刷新数据</button>
+        </div>
+
+        <div v-if="statistics.pendingReservations > 0" class="pending-banner">
+          ⏳ 有 <strong>{{ statistics.pendingReservations }}</strong> 条预约申请待审批，请在下方列表中点击「通过」或「驳回」
+        </div>
+
+        <!-- 报表导出 -->
+        <div class="export-section">
+          <h3>📊 报表导出</h3>
+          <div class="export-buttons">
+            <button @click="exportReservations" class="btn-export">
+              <span class="export-icon">📥</span>
+              <span class="export-label">导出预约明细</span>
+              <span class="export-sub">CSV · 含全部记录</span>
+            </button>
+            <button @click="exportStatistics" class="btn-export">
+              <span class="export-icon">📈</span>
+              <span class="export-label">导出统计报表</span>
+              <span class="export-sub">CSV · 总览与场地汇总</span>
+            </button>
+          </div>
+          <p class="export-hint">导出的 CSV 已兼容 Excel 中文编码，可直接打开</p>
+        </div>
+
+        <div v-if="showAllReservations" class="table-container">
+          <h3>所有预约记录</h3>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>预约人</th>
+                <th>学号</th>
+                <th>信誉分</th>
+                <th>场地</th>
+                <th>日期</th>
+                <th>时间段</th>
+                <th>状态</th>
+                <th>核验状态</th>
+                <th>超时</th>
+                <th>备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in allReservations" :key="r.id" :class="{ 'row-pending': r.status === 'pending' }">
+                <td>{{ r.id }}</td>
+                <td>{{ r.user_name }}</td>
+                <td>{{ r.student_id }}</td>
+                <td>
+                  <span class="credit-cell" :class="{ low: r.credit < statistics.creditLine }">{{ r.credit }}</span>
+                </td>
+                <td>{{ r.venue_name }}</td>
+                <td>{{ r.date }}</td>
+                <td>{{ r.time_slot }}</td>
+                <td>
+                  <span class="status" :class="getStatusClass(r.status)">{{ getStatusText(r.status) }}</span>
+                  <span v-if="r.no_show" class="no-show-tag">未到场</span>
+                </td>
+                <td>
+                  <span v-if="r.status === 'approved' || r.status === 'confirmed'" class="checkin-status" :class="getCheckInStatus(r).class">
+                    {{ getCheckInStatus(r).text }}
+                  </span>
+                  <span v-else>-</span>
+                </td>
+                <td>
+                  <span v-if="r.overtime_penalty" class="overtime-tag">超时 {{ r.overtime_minutes || '?' }} 分钟</span>
+                  <span v-else>-</span>
+                </td>
+                <td>{{ r.remark || '-' }}</td>
+                <td>
+                  <button v-if="r.status === 'pending'" @click="approveReservation(r.id)" class="btn-success">通过</button>
+                  <button v-if="r.status === 'pending'" @click="rejectReservation(r.id)" class="btn-warning">驳回</button>
+                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.checked_in_at" @click="adminCheckIn(r.id)" class="btn-primary">入场核验</button>
+                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && r.checked_in_at && !r.checked_out_at" @click="adminCheckOut(r.id)" class="btn-success">离场核验</button>
+                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.no_show" @click="markNoShow(r.id)" class="btn-no-show">未到场</button>
+                  <button v-if="r.status === 'approved' || r.status === 'confirmed'" @click="cancelReservation(r.id)" class="btn-danger">取消</button>
+                  <span v-if="r.status === 'rejected'" class="text-muted">已驳回</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="venue-stats">
+          <h3>场地预约统计</h3>
+          <div class="venue-cards">
+            <div v-for="v in statistics.venueStats" :key="v.name" class="venue-card">
+              <div class="venue-name">{{ v.name }}</div>
+              <div class="venue-info">容量：{{ v.capacity }}人</div>
+              <div class="venue-info">已预约：{{ v.reservation_count }}次</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 场地定位核验设置 -->
+        <div class="location-settings">
+          <h3>场地定位核验设置</h3>
+          <p class="settings-hint">
+            配置各场地的坐标与核验半径（建议 300 米以覆盖定位偏差）。坐标格式为<b>经度,纬度</b>，
+            可直接粘贴百度拾取坐标系统的结果；点击「百度拾取坐标」在地图上点选可自动导入。
+            学生入场核验时，浏览器定位需在该范围内方可通过；管理员代核验不受定位限制；未配置坐标的场地不启用定位核验。
+          </p>
+          <table class="location-table">
+            <thead>
+              <tr>
+                <th>场地</th>
+                <th>坐标（经度,纬度）</th>
+                <th>核验半径（米）</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in venueSettings" :key="s.id">
+                <td>{{ s.name }}</td>
+                <td><input type="text" v-model="s.coords" placeholder="如 114.345678,22.712345（可直接粘贴百度拾取结果）" class="coords-input"></td>
+                <td><input type="number" min="20" max="5000" v-model.number="s.checkin_radius"></td>
+                <td>
+                  <button @click="saveVenueLocation(s)" class="btn-primary btn-small">保存</button>
+                  <button @click="openBaiduPicker(s)" class="btn-map btn-small">百度拾取坐标</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 学生/游客界面 -->
+      <div v-else class="student-panel">
+        <div v-if="currentUser.role === 'student'" class="credit-notice" :class="{ low: studentCredit < creditLine }">
+          <div class="credit-notice-main">
+            当前信誉分：<strong>{{ studentCredit }}</strong> / {{ creditMax }}
+            <span v-if="studentCredit < creditLine" class="credit-warn">低于 {{ creditLine }} 分，预约将被自动驳回</span>
+          </div>
+          <div class="credit-rule">
+            规则：核实未到场一次扣 {{ creditPenalty }} 分；{{ creditLine }} 分及以上自动通过，低于 {{ creditLine }} 分自动驳回；每月自动重置为满分
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button :class="{ active: studentTab === 'reserve' }" @click="switchStudentTab('reserve')">预约场地</button>
+          <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'my' }" @click="switchStudentTab('my')">我的预约</button>
+        </div>
+
+        <!-- 预约页面 -->
+        <div v-if="studentTab === 'reserve'" class="reserve-section">
+          <div class="filter-bar">
+            <div class="filter-group">
+              <label>日期：</label>
+              <input type="date" v-model="filterDate" :min="today" @change="loadTimeSlots">
+            </div>
+            <div class="filter-group">
+              <label>场地：</label>
+              <select v-model="filterVenue" @change="loadTimeSlots">
+                <option value="">全部场地</option>
+                <option v-for="v in venues" :key="v.id" :value="v.id">{{ v.name }}</option>
+              </select>
+            </div>
+            <button @click="loadTimeSlots" class="btn-primary">查询</button>
+          </div>
+
+          <div class="time-slots-grid">
+            <div v-for="slot in availableSlots" :key="slot.id" class="time-slot-card" :class="{ disabled: slot.available <= 0 }">
+              <div class="slot-header">
+                <span class="venue-name">{{ slot.venue_name }}</span>
+                <span class="availability" :class="{ full: slot.available <= 0 }">
+                  剩余 {{ slot.available }}/{{ slot.capacity }}
+                </span>
+              </div>
+              <div class="slot-body">
+                <div class="slot-date">{{ slot.date }}</div>
+                <div class="slot-time">{{ slot.time_slot }}</div>
+              </div>
+              <div class="slot-footer">
+                <button v-if="slot.available > 0 && currentUser.role !== 'guest'" @click="openReserveModal(slot)" class="btn-book">预约</button>
+                <span v-else-if="slot.available > 0 && currentUser.role === 'guest'" class="text-disabled">登录后可预约</span>
+                <span v-else class="text-disabled">已约满</span>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="availableSlots.length === 0" class="empty-state">
+            暂无可用时间段，请选择其他日期或场地
+          </div>
+        </div>
+
+        <!-- 我的预约页面 -->
+        <div v-if="studentTab === 'my'" class="my-reservations">
+          <div v-if="myReservations.length === 0" class="empty-state">
+            暂无预约记录
+          </div>
+          <div v-else class="reservation-list">
+            <div v-for="r in myReservations" :key="r.id" class="reservation-card">
+              <div class="reservation-header">
+                <span class="venue-name">{{ r.venue_name }}</span>
+                <span>
+                  <span v-if="r.no_show" class="no-show-tag">未到场 -{{ creditPenalty }} 分</span>
+                  <span v-if="r.overtime_penalty" class="overtime-tag">超时 -{{ creditOvertime }} 分</span>
+                  <span class="status" :class="getStatusClass(r.status)">{{ getStatusText(r.status) }}</span>
+                  <span v-if="r.status === 'approved' || r.status === 'confirmed'" class="checkin-status" :class="getCheckInStatus(r).class">
+                    {{ getCheckInStatus(r).text }}
+                  </span>
+                </span>
+              </div>
+              <div class="reservation-body">
+                <div>📅 日期：{{ r.date }}</div>
+                <div>⏰ 时间：{{ r.time_slot }}</div>
+                <div v-if="r.remark">📝 备注：{{ r.remark }}</div>
+                <div v-if="r.status === 'rejected' && r.reject_reason" class="reject-reason">
+                  ❌ 驳回原因：{{ r.reject_reason }}
+                </div>
+                <div v-if="r.overtime_penalty && r.overtime_minutes" class="overtime-info">
+                  ⚠️ 超时 {{ r.overtime_minutes }} 分钟
+                </div>
+              </div>
+              <div class="reservation-footer" v-if="r.status === 'pending'">
+                <button @click="cancelMyReservation(r.id)" class="btn-warning">撤销申请</button>
+              </div>
+              <div class="reservation-footer" v-else-if="r.status === 'approved' || r.status === 'confirmed'">
+                <button v-if="!r.checked_in_at" @click="checkIn(r.id)" class="btn-primary">入场核验</button>
+                <button v-else-if="!r.checked_out_at" @click="checkOut(r.id)" class="btn-success">离场核验</button>
+                <span v-else class="checkout-complete">✅ 核验完成</span>
+                <button @click="cancelMyReservation(r.id)" class="btn-danger">取消预约</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 预约弹窗 -->
+    <div v-if="showModal" class="modal-overlay" @click="closeModal">
+      <div class="modal-content" @click.stop>
+        <h3>提交预约申请</h3>
+        <div class="modal-body">
+          <p><strong>场地：</strong>{{ selectedSlot.venue_name }}</p>
+          <p><strong>日期：</strong>{{ selectedSlot.date }}</p>
+          <p><strong>时间：</strong>{{ selectedSlot.time_slot }}</p>
+          <p><strong>剩余名额：</strong>{{ selectedSlot.available }}</p>
+          <div class="form-group">
+            <label>备注（可选）：</label>
+            <textarea v-model="reserveForm.remark" placeholder="填写备注信息..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button @click="confirmReserve" class="btn-primary">提交申请</button>
+          <button @click="closeModal" class="btn-secondary">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 百度地图拾取坐标弹窗 -->
+    <div v-if="showMapPicker" class="modal-overlay" @click.self="closeMapPicker">
+      <div class="modal-content map-picker-modal" @click.stop>
+        <h3>拾取「{{ pickerVenue.name }}」坐标</h3>
+        <p class="map-picker-hint">
+          在地图上点击场馆位置，经纬度将<b>自动导入</b>下方表单（百度坐标已自动转换为 GPS 坐标）；
+          核验半径不足 300 米时将自动调整为 300 米以覆盖定位偏差。
+        </p>
+        <div id="baidu-pick-map" class="map-picker-canvas"></div>
+        <div class="map-picker-status">{{ pickerStatus }}</div>
+        <div class="modal-footer">
+          <button @click="saveVenueLocation(pickerVenue); closeMapPicker()" class="btn-primary">保存并关闭</button>
+          <button @click="closeMapPicker" class="btn-secondary">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/vue.global.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>
