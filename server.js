@@ -31,54 +31,136 @@ function verifyPassword(pw, stored) {
   return pw === stored;
 }
 
-// ============ 会话模块（实验五预备） ============
-// 登录发放内存会话标识，24 小时过期；服务重启后会话失效，前端需重新登录。
-const sessions = new Map(); // token -> { id, role, username, name, expires_at }
-const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
-const SESSION_TTL = 24 * 60 * 60 * 1000;
+// ============ SQLite 数据库（users / sessions / students） ============
+// 用户、会话、入学名单存储于 SQLite（app.db）；场地/时段/预约/通知仍存 data.json。
+const { DatabaseSync } = require('node:sqlite');
+const DB_FILE = path.join(__dirname, 'app.db');
+const db = new DatabaseSync(DB_FILE);
 
-// 启动时加载未过期的会话（持久化到 sessions.json，重启后会话仍有效）
-try {
-  if (fs.existsSync(SESSIONS_FILE)) {
-    for (const [t, s] of JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))) {
-      if (Date.now() <= s.expires_at) sessions.set(t, s);
-    }
-  }
-} catch (e) { console.error('[会话] sessions.json 加载失败，已按空会话处理:', e.message); }
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id REAL PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'student',
+  name TEXT,
+  student_id TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  credit REAL,
+  credit_month TEXT,
+  credit_reset_at TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id REAL,
+  role TEXT,
+  username TEXT,
+  name TEXT,
+  expires_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS students (
+  student_id TEXT PRIMARY KEY
+);
+`);
 
-function saveSessions() {
-  try {
-    fs.writeFileSync(SESSIONS_FILE, JSON.stringify([...sessions], null, 2));
-  } catch (e) { console.error('[会话] sessions.json 写入失败:', e.message); }
+const USER_COLS = ['id','username','password','role','name','student_id','phone','credit','credit_month','credit_reset_at','created_at'];
+
+function allUsers() {
+  return db.prepare('SELECT * FROM users').all();
 }
+function insertUser(u) {
+  db.prepare(`INSERT OR IGNORE INTO users (${USER_COLS.join(',')}) VALUES (${USER_COLS.map(() => '?').join(',')})`)
+    .run(u.id, u.username, u.password, u.role, u.name ?? '', u.student_id ?? '', u.phone ?? '',
+         u.credit ?? null, u.credit_month ?? null, u.credit_reset_at ?? null, u.created_at ?? null);
+}
+function updateUser(id, fields) {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  db.prepare(`UPDATE users SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`)
+    .run(...keys.map(k => fields[k]), id);
+}
+
+// 入学名单（SQLite students 表）
+function rosterHas(sid) {
+  return !!db.prepare('SELECT 1 FROM students WHERE student_id = ?').get(sid);
+}
+function rosterAdd(sid) {
+  db.prepare('INSERT OR IGNORE INTO students (student_id) VALUES (?)').run(sid);
+}
+function rosterList() {
+  return db.prepare('SELECT student_id FROM students ORDER BY student_id').all().map(r => r.student_id);
+}
+
+// 一次性迁移：旧 JSON 数据导入 SQLite（完成后原文件重命名为 .bak 备份）
+function migrateJsonToSqlite() {
+  // 1. users：来自 data.json 的 users 字段
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      if (Array.isArray(data.users) && data.users.length) {
+        const before = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+        data.users.forEach(insertUser);
+        const added = db.prepare('SELECT COUNT(*) AS n FROM users').get().n - before;
+        // 备份原文件后移除 users 字段，data.json 此后不再存用户
+        fs.copyFileSync(DATA_FILE, path.join(__dirname, 'data.users.backup.json'));
+        delete data.users;
+        fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+        console.log(`[迁移] data.json → SQLite：导入 ${added} 个用户（原文件备份为 data.users.backup.json）`);
+      }
+    }
+  } catch (e) { console.error('[迁移] users 迁移失败:', e.message); }
+  // 2. sessions.json
+  try {
+    const SESSIONS_FILE = path.join(__dirname, 'sessions.json');
+    if (fs.existsSync(SESSIONS_FILE)) {
+      const list = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
+      const ins = db.prepare('INSERT OR IGNORE INTO sessions (token, user_id, role, username, name, expires_at) VALUES (?,?,?,?,?,?)');
+      let count = 0;
+      for (const [t, s] of list) {
+        if (Date.now() <= s.expires_at) { ins.run(t, s.id, s.role, s.username, s.name, s.expires_at); count++; }
+      }
+      fs.renameSync(SESSIONS_FILE, SESSIONS_FILE + '.bak');
+      console.log(`[迁移] sessions.json → SQLite：导入 ${count} 个有效会话（原文件备份为 .bak）`);
+    }
+  } catch (e) { console.error('[迁移] sessions 迁移失败:', e.message); }
+  // 3. students.json
+  try {
+    const STUDENTS_FILE = path.join(__dirname, 'students.json');
+    if (fs.existsSync(STUDENTS_FILE)) {
+      const rawList = JSON.parse(fs.readFileSync(STUDENTS_FILE, 'utf8'));
+      const ids = (Array.isArray(rawList) ? rawList : rawList.students || []);
+      ids.forEach(id => rosterAdd(String(id).trim()));
+      fs.renameSync(STUDENTS_FILE, STUDENTS_FILE + '.bak');
+      console.log(`[迁移] students.json → SQLite：导入 ${ids.length} 个学号（原文件备份为 .bak）`);
+    }
+  } catch (e) { console.error('[迁移] students 迁移失败:', e.message); }
+}
+
+// ============ 会话模块（SQLite 存储，24 小时过期，重启后会话仍有效） ============
+const SESSION_TTL = 24 * 60 * 60 * 1000;
 
 function createSession(user) {
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, {
-    id: user.id,
-    role: user.role,
-    username: user.username,
-    name: user.name,
-    expires_at: Date.now() + SESSION_TTL
-  });
-  saveSessions();
+  db.prepare('INSERT INTO sessions (token, user_id, role, username, name, expires_at) VALUES (?,?,?,?,?,?)')
+    .run(token, user.id, user.role, user.username, user.name, Date.now() + SESSION_TTL);
   return token;
 }
 
-// 从 Authorization: Bearer <token>（或 body.session_token）取会话，返回会话用户或 null
+// 从 Authorization: Bearer <token>（或 body.session_token / query.token）取会话，返回会话用户或 null
 function getSessionUser(req) {
   const auth = req.headers['authorization'] || '';
   const token = auth.startsWith('Bearer ')
     ? auth.slice(7).trim()
     : (req.body && req.body.session_token) || (req.query && req.query.token) || '';
-  if (!token || !sessions.has(token)) return null;
-  const s = sessions.get(token);
-  if (Date.now() > s.expires_at) {
-    sessions.delete(token);
-    saveSessions();
+  if (!token) return null;
+  const row = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
+  if (!row) return null;
+  if (Date.now() > row.expires_at) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
     return null;
   }
-  return s;
+  return { id: row.user_id, role: row.role, username: row.username, name: row.name, expires_at: row.expires_at };
 }
 
 const app = express();
@@ -88,26 +170,17 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// ============ 入学学号名单库（注册校验） ============
-// 名单存于 students.json：注册时学号必须为 12 位数字且在名单中方可注册。
-// 管理员可通过 /api/admin/students 接口查询与添加名单。
-const STUDENTS_FILE = path.join(__dirname, 'students.json');
-let studentRoster = new Set();
-try {
-  const rosterList = JSON.parse(fs.readFileSync(STUDENTS_FILE, 'utf8'));
-  (Array.isArray(rosterList) ? rosterList : rosterList.students || [])
-    .forEach(id => studentRoster.add(String(id).trim()));
-  console.log(`[名单] 已加载入学学号 ${studentRoster.size} 个`);
-} catch (e) {
-  console.error('[名单] students.json 加载失败，注册名单校验将全部拒绝:', e.message);
-}
-
-function saveRoster() {
-  fs.writeFileSync(STUDENTS_FILE, JSON.stringify([...studentRoster].sort(), null, 2));
-}
+// ============ 入学学号名单库（SQLite students 表，注册校验） ============
+// 注册时学号必须为 12 位数字且在名单中方可注册；管理员可通过 /api/admin/students 查询与添加。
 
 // 数据文件路径
 const DATA_FILE = path.join(__dirname, 'data.json');
+
+// 执行旧 JSON → SQLite 一次性迁移（users 来自 data.json；sessions/students 来自各自文件）
+migrateJsonToSqlite();
+console.log(`[SQLite] app.db 就绪：用户 ${allUsers().length}，学号 ${rosterList().length}，会话 ${db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n}`);
+// 清理已过期会话
+db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 
 // 初始化数据结构
 const defaultData = {
@@ -124,12 +197,12 @@ const defaultData = {
   notifications: []
 };
 
-// 加载数据（每次请求都重新加载，确保数据最新）
+// 加载数据（每次请求都重新加载，确保数据最新；users 来自 SQLite）
 function loadData() {
   try {
+    let data;
     if (fs.existsSync(DATA_FILE)) {
-      const content = fs.readFileSync(DATA_FILE, 'utf8');
-      const data = JSON.parse(content);
+      data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
       // 兼容旧版本数据文件：补齐新增字段
       if (!data.notifications) data.notifications = [];
       if (Array.isArray(data.venues)) {
@@ -139,14 +212,17 @@ function loadData() {
           if (v.checkin_radius === undefined) v.checkin_radius = 200;
         });
       }
-      return data;
     } else {
-      const newData = JSON.parse(JSON.stringify(defaultData));
-      return newData;
+      data = JSON.parse(JSON.stringify(defaultData));
     }
+    // 用户来自 SQLite（data.json 不再存 users）
+    data.users = allUsers();
+    return data;
   } catch (error) {
     console.error('❌ 数据加载失败:', error.message);
-    return JSON.parse(JSON.stringify(defaultData));
+    const data = JSON.parse(JSON.stringify(defaultData));
+    data.users = allUsers();
+    return data;
   }
 }
 
@@ -233,10 +309,12 @@ setInterval(() => {
   }
 }, 30 * 60 * 1000);
 
-// 保存数据
+// 保存数据（仅写场地/时段/预约/通知；users 在 SQLite 中单独持久化）
 function saveData(dataToSave) {
   try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(dataToSave, null, 2));
+    const toWrite = { ...dataToSave };
+    delete toWrite.users;
+    fs.writeFileSync(DATA_FILE, JSON.stringify(toWrite, null, 2));
   } catch (error) {
     console.error('❌ 数据保存失败:', error.message);
   }
@@ -253,27 +331,31 @@ function currentMonthKey() {
   return new Date().toISOString().slice(0, 7); // YYYY-MM
 }
 
-// 每月重置信誉分（跨月后首次访问时触发）
+// 每月重置信誉分（跨月后首次访问时触发；变更即时写回 SQLite）
 function ensureMonthlyCreditReset(data) {
   const month = currentMonthKey();
   let changed = false;
+  const upd = db.prepare('UPDATE users SET credit = ?, credit_month = ?, credit_reset_at = ? WHERE id = ?');
 
   (data.users || []).forEach(u => {
     if (u.role !== 'student') return;
+    let userChanged = false;
 
     if (typeof u.credit !== 'number') {
       u.credit = CREDIT_MAX;
-      changed = true;
+      userChanged = true;
     }
     if (!u.credit_month) {
       u.credit_month = month;
-      changed = true;
-      return;
-    }
-    if (u.credit_month !== month) {
+      userChanged = true;
+    } else if (u.credit_month !== month) {
       u.credit = CREDIT_MAX;
       u.credit_month = month;
       u.credit_reset_at = new Date().toISOString();
+      userChanged = true;
+    }
+    if (userChanged) {
+      upd.run(u.credit, u.credit_month, u.credit_reset_at ?? null, u.id);
       changed = true;
     }
   });
@@ -407,7 +489,7 @@ app.post('/api/register', (req, res) => {
       if (!/^\d{12}$/.test(sid)) {
         return res.status(400).json({ error: '学号格式不正确（应为 12 位数字）' });
       }
-      if (!studentRoster.has(sid)) {
+      if (!rosterHas(sid)) {
         return res.status(400).json({ error: '该学号不在入学名单中，无法注册（如有疑问请联系管理员核实）' });
       }
       const used = countAccountsByStudentId(data, sid);
@@ -431,8 +513,7 @@ app.post('/api/register', (req, res) => {
       created_at: new Date().toISOString()
     };
 
-    data.users.push(newUser);
-    saveData(data);
+    insertUser(newUser);
 
     res.json({
       success: true,
@@ -473,7 +554,7 @@ app.post('/api/login', (req, res) => {
     // 旧明文口令自动升级为哈希存储
     if (!user.password.startsWith('scrypt$')) {
       user.password = hashPassword(password);
-      saveData(data);
+      updateUser(user.id, { password: user.password });
     }
 
     res.json({
@@ -909,7 +990,8 @@ app.get('/api/admin/students', (req, res) => {
     if (sessionUser.role !== 'admin') {
       return res.status(403).json({ error: '仅管理员可执行此操作' });
     }
-    res.json({ success: true, students: [...studentRoster].sort(), total: studentRoster.size });
+    const list = rosterList();
+    res.json({ success: true, students: list, total: list.length });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -929,12 +1011,11 @@ app.post('/api/admin/students', (req, res) => {
     if (!/^\d{12}$/.test(sid)) {
       return res.status(400).json({ error: '学号格式不正确（应为 12 位数字）' });
     }
-    if (studentRoster.has(sid)) {
+    if (rosterHas(sid)) {
       return res.status(400).json({ error: '该学号已在名单中' });
     }
-    studentRoster.add(sid);
-    saveRoster();
-    res.json({ success: true, message: `学号 ${sid} 已加入入学名单`, total: studentRoster.size });
+    rosterAdd(sid);
+    res.json({ success: true, message: `学号 ${sid} 已加入入学名单`, total: rosterList().length });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1227,6 +1308,7 @@ app.post('/api/admin/reservations/:id/no-show', (req, res) => {
     const before = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
     const after = Math.max(0, before - CREDIT_NO_SHOW_PENALTY);
     user.credit = after;
+    updateUser(user.id, { credit: after });
 
     data.reservations[reservationIndex].no_show = true;
     data.reservations[reservationIndex].no_show_at = new Date().toISOString();
@@ -1426,6 +1508,7 @@ app.post('/api/reservations/:id/checkout', (req, res) => {
         const before = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
         creditAfter = Math.max(0, before - CREDIT_OVERTIME_PENALTY);
         user.credit = creditAfter;
+        updateUser(user.id, { credit: creditAfter });
 
         data.reservations[reservationIndex].overtime_penalty = true;
         data.reservations[reservationIndex].overtime_minutes = overtimeMinutes;
@@ -1721,7 +1804,7 @@ app.get('/api/demo/init', (req, res) => {
 
     students.forEach(s => {
       if (!data.users.find(u => u.username === s.username)) {
-        data.users.push({
+        insertUser({
           id: Date.now() + Math.random(),
           username: s.username,
           password: hashPassword(s.password),
@@ -1736,8 +1819,6 @@ app.get('/api/demo/init', (req, res) => {
       }
     });
 
-    saveData(data);
-
     res.json({ success: true, message: '示例数据已初始化' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1749,5 +1830,6 @@ app.listen(PORT, () => {
   console.log(`VC11 体育馆预约系统`);
   console.log(`运行在 http://localhost:${PORT}`);
   console.log(`数据文件：${DATA_FILE}`);
+  console.log(`数据库（用户/会话/名单）：${DB_FILE}`);
   console.log(`================================\n`);
 });

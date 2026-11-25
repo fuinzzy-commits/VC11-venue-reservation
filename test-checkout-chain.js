@@ -8,6 +8,11 @@ const http = require('http');
 let AUTH_TOKEN = ''; // 会话标识：登录后设置，请求自动携带
 const fs = require('fs');
 const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+// users 在 SQLite 中（app.db）；时段/预约仍在 data.json
+const db = new DatabaseSync(path.join(__dirname, 'app.db'));
+const getCredit = () => db.prepare('SELECT credit FROM users WHERE username = ?').get('student1').credit;
+const setCredit = v => db.prepare('UPDATE users SET credit = ? WHERE username = ?').run(v, 'student1');
 
 function api(method, urlPath, body) {
   return new Promise((resolve, reject) => {
@@ -31,8 +36,7 @@ const show = res => console.log('   ←', res.status, JSON.stringify(res.json).s
 const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
 
 (async () => {
-  const d = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));
-  const student1 = d.users.find(u => u.username === 'student1');
+  const student1 = db.prepare('SELECT id, username FROM users WHERE username = ?').get('student1');
   const now = new Date();
   const fmt = n => String(n).padStart(2, '0');
   const date = `${now.getFullYear()}-${fmt(now.getMonth() + 1)}-${fmt(now.getDate())}`;
@@ -76,15 +80,15 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   console.log('   ✓ 链路检查：overtime =', res.json.overtime, '，扣分后 credit =', res.json.credit);
   const deducted = res.status === 200 && res.json.overtime === true;
 
-  step(6, '验证扣分落库');
+  step(6, '验证扣分落库（SQLite users 表）');
   const dd2 = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));
-  const u = dd2.users.find(x => x.username === 'student1');
   const r = dd2.reservations.find(x => x.id === rid);
-  console.log('   ← user.credit =', u.credit, '; overtime_penalty =', r.overtime_penalty, '; overtime_minutes =', r.overtime_minutes);
+  const creditAfterDb = getCredit();
+  console.log('   ← user.credit =', creditAfterDb, '; overtime_penalty =', r.overtime_penalty, '; overtime_minutes =', r.overtime_minutes);
+  const deductedDb = creditAfterDb === 9;
 
   step(7, '信誉分降到 6 分以下再预约 → 应自动驳回');
-  u.credit = 5;
-  fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(dd2, null, 2));
+  setCredit(5);
   // 造一个当晚未开始的时段用于低分驳回验证
   dd2.timeSlots.push({ id: Date.now() + 2, venue_id: 3, date, time_slot: '23:00-23:10', capacity: 4, created_at: now.toISOString() });
   fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(dd2, null, 2));
@@ -94,15 +98,13 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   const rejectedLowCredit = res.status === 200 && res.json.auto_approved === false;
 
   step(8, '恢复 student1 信誉分为满分（演示账号复位）');
-  const dd3 = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));
-  dd3.users.find(x => x.username === 'student1').credit = 10;
-  fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(dd3, null, 2));
-  console.log('   ✓ 已恢复 credit = 10');
+  setCredit(10);
+  console.log('   ✓ 已恢复 credit =', getCredit());
 
   console.log('');
   console.log('━'.repeat(60));
-  console.log(`  链路贯通结论：预约 ✓  入场核验 ${checkedIn ? '✓' : '✗'}  超时扣分 ${deducted ? '✓' : '✗'}  低分自动驳回 ${rejectedLowCredit ? '✓' : '✗'}`);
+  console.log(`  链路贯通结论：预约 ✓  入场核验 ${checkedIn ? '✓' : '✗'}  超时扣分 ${deducted ? '✓' : '✗'}  扣分落库(SQLite) ${deductedDb ? '✓' : '✗'}  低分自动驳回 ${rejectedLowCredit ? '✓' : '✗'}`);
   console.log('━'.repeat(60));
-  if (!checkedIn || !deducted || !rejectedLowCredit) process.exit(1);
+  if (!checkedIn || !deducted || !deductedDb || !rejectedLowCredit) process.exit(1);
 })().catch(e => { console.error('链路中断：', e.message); process.exit(1); });
 
