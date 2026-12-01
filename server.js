@@ -445,9 +445,13 @@ try {
 
 // ============ API 路由 ============
 
-// 健康检查
+// 健康检查（返回服务器实际监听地址，便于局域网其他设备访问）
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    lan_addresses: getLanAddresses().map(ip => `http://${ip}:${PORT}`)
+  });
 });
 
 // 前端配置：百度地图 AK（在 .env 中配置 BAIDU_MAP_AK，JS API AK 本就公开可见）
@@ -1563,6 +1567,18 @@ app.post('/api/reservations/:id/checkout', (req, res) => {
 // ============ 通知 API ============
 
 // 获取我的通知（包含系统广播：user_id 为 null 的通知）
+// 通知已读判定：点对点通知用 n.read；广播通知（user_id === null）按用户独立记录（n.read_by 数组）
+// 修复：此前广播通知的 read 为全体共享，一人"全部已读"会把其他人的红点一并清掉
+function notifReadFor(n, userId) {
+  if (n.user_id !== null) return !!n.read;
+  return Array.isArray(n.read_by) && n.read_by.includes(userId);
+}
+function markNotifRead(n, userId) {
+  if (n.user_id !== null) { n.read = true; return; }
+  if (!Array.isArray(n.read_by)) n.read_by = [];
+  if (!n.read_by.includes(userId)) n.read_by.push(userId);
+}
+
 app.get('/api/notifications', (req, res) => {
   try {
     const data = loadData();
@@ -1574,7 +1590,8 @@ app.get('/api/notifications', (req, res) => {
 
     const list = data.notifications
       .filter(n => n.user_id == userId || n.user_id === null)
-      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .map(n => ({ ...n, read: notifReadFor(n, userId) }));
 
     res.json({ success: true, notifications: list });
   } catch (error) {
@@ -1593,7 +1610,7 @@ app.get('/api/notifications/unread-count', (req, res) => {
     const userId = sessionUser.id;
 
     const count = data.notifications.filter(n =>
-      (n.user_id == userId || n.user_id === null) && !n.read
+      (n.user_id == userId || n.user_id === null) && !notifReadFor(n, userId)
     ).length;
 
     res.json({ success: true, count });
@@ -1617,7 +1634,7 @@ app.post('/api/notifications/:id/read', (req, res) => {
     if (notif.user_id !== null && notif.user_id != sessionUser.id) {
       return res.status(403).json({ error: '无权限操作此通知' });
     }
-    notif.read = true;
+    markNotifRead(notif, sessionUser.id);
     saveData(data);
     res.json({ success: true });
   } catch (error) {
@@ -1636,7 +1653,7 @@ app.post('/api/notifications/read-all', (req, res) => {
     const user_id = sessionUser.id;
 
     data.notifications.forEach(n => {
-      if (n.user_id == user_id || n.user_id === null) n.read = true;
+      if (n.user_id == user_id || n.user_id === null) markNotifRead(n, user_id);
     });
     saveData(data);
     res.json({ success: true });
@@ -1825,10 +1842,30 @@ app.get('/api/demo/init', (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+// 本机局域网 IPv4 地址列表（供其他设备访问）
+function getLanAddresses() {
+  const out = [];
+  try {
+    const os = require('os');
+    for (const ifaces of Object.values(os.networkInterfaces())) {
+      for (const it of ifaces || []) {
+        if (it.family === 'IPv4' && !it.internal) out.push(it.address);
+      }
+    }
+  } catch (e) { /* 忽略网卡枚举失败 */ }
+  return out;
+}
+
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n================================`);
   console.log(`VC11 体育馆预约系统`);
-  console.log(`运行在 http://localhost:${PORT}`);
+  console.log(`本机访问：http://localhost:${PORT}`);
+  const lans = getLanAddresses();
+  if (lans.length) {
+    lans.forEach(ip => console.log(`局域网访问：http://${ip}:${PORT}（同一 Wi-Fi 下的手机/其他电脑可用）`));
+  } else {
+    console.log('未检测到局域网网卡，仅本机可访问');
+  }
   console.log(`数据文件：${DATA_FILE}`);
   console.log(`数据库（用户/会话/名单）：${DB_FILE}`);
   console.log(`================================\n`);
