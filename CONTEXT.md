@@ -20,6 +20,7 @@
 - 身份一律以会话 token 为准（`Authorization: Bearer`，下载类接口可用 `?token=`），请求体 `user_id` 不被信任。
 - 会话 24 小时过期，持久化在 SQLite，重启后仍有效。
 - 每个动作独立 git 提交，提交信息写明动作类型。
+- 测试运行方式：先 `node server.js` 启动服务（3001 端口，无需种子/迁移脚本——旧 JSON 首次启动自动迁移），再依次 `node test-smoke.js`、`node test-contract.js`、`node test-register.js`、`node test-session-check3.js`；`test-checkout-chain.js` 含 130 秒真实等待。
 
 ## 不做（本期明确不做的）
 
