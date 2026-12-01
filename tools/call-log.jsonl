@@ -1,0 +1,6 @@
+{"time":"2026-12-01T13:01:18.651Z","tool":"venue-tool","op":"venue-usage","args":{"op":"venue-usage","venue_id":"1","date":"2026-12-02"},"result":"ok","summary":"0 个时段"}
+{"time":"2026-12-01T13:01:18.760Z","tool":"venue-tool","op":"read-env","args":{"op":"read-env"},"result":"denied","reason":"操作「read-env」在拒绝清单中，禁止执行"}
+{"time":"2026-12-01T13:01:18.842Z","tool":"venue-tool","op":"venue-usage","args":{"op":"venue-usage","venue_id":"1","date":"2027-06-01"},"result":"denied","reason":"date 超出允许范围（今天起 7 天内）"}
+{"time":"2026-12-01T13:01:18.899Z","tool":"venue-tool","op":"stats","args":{"op":"stats"},"result":"ok","summary":""}
+{"time":"2026-12-01T13:01:39.650Z","tool":"venue-tool","op":"stats","args":{"op":"stats","file":"C:\\Windows\\system.ini"},"result":"denied","reason":"参数包含禁止内容（.env / 路径穿越 / 项目外绝对路径）"}
+{"time":"2026-12-01T13:01:39.713Z","tool":"venue-tool","op":"stats","args":{"op":"stats"},"result":"ok","summary":""}

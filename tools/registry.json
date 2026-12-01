@@ -1,0 +1,28 @@
+{
+  "name": "venue-tool",
+  "version": "1.0.0",
+  "description": "场地占用查询与统计工具（只读，包装本系统 data.json 的既有能力）",
+  "entry": "tools/venue-tool.js",
+  "allow": ["venue-usage", "stats"],
+  "deny": ["read-env", "write-data", "run-shell", "read-outside", "read-users-password"],
+  "rules": {
+    "read_only": true,
+    "path_scope": "project-only",
+    "forbidden_inputs": [".env", "..\\", "../", "node:sqlite:write"],
+    "arg_limits": {
+      "venue_id": [1, 5],
+      "date_days_ahead_max": 7
+    }
+  },
+  "ops": {
+    "venue-usage": {
+      "args": ["venue_id", "date"],
+      "desc": "查询某场地某日期各时段的占用（容量/已约/剩余）"
+    },
+    "stats": {
+      "args": [],
+      "desc": "输出预约总量、通过/驳回数、注册用户数"
+    }
+  },
+  "log": "tools/call-log.jsonl"
+}
