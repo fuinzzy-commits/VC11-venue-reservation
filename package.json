@@ -5,7 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "check": "node tools/gate.js",
+    "smoke": "node test-smoke.js"
   },
   "keywords": ["gym", "reservation", "campus"],
   "author": "",

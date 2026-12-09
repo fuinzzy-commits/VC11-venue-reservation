@@ -3,3 +3,6 @@ node_modules/
 data.json
 sessions.json
 *.log
+data.users.backup.json
+*.bak
+backups/
