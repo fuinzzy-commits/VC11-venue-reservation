@@ -178,6 +178,32 @@ const DATA_FILE = path.join(__dirname, 'data.json');
 
 // 执行旧 JSON → SQLite 一次性迁移（users 来自 data.json；sessions/students 来自各自文件）
 migrateJsonToSqlite();
+
+// 管理员账号自举：注册入口已禁止抢占 admin 用户名，账号缺失时由启动预置
+try {
+  const adminName = process.env.ADMIN_USERNAME || 'admin';
+  const hasAdmin = db.prepare('SELECT 1 FROM users WHERE username = ?').get(adminName);
+  if (!hasAdmin) {
+    const pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
+    insertUser({
+      id: Date.now() + Math.random(),
+      username: adminName,
+      password: hashPassword(pw),
+      role: 'admin',
+      name: '管理员',
+      student_id: '',
+      phone: '',
+      credit: null,
+      credit_month: null,
+      created_at: new Date().toISOString()
+    });
+    if (!process.env.ADMIN_PASSWORD) {
+      console.log(`[启动] 已预置管理员 ${adminName}，随机口令：${pw}（请立即登录并修改）`);
+    } else {
+      console.log(`[启动] 已预置管理员 ${adminName}（口令来自 ADMIN_PASSWORD 环境变量）`);
+    }
+  }
+} catch (e) { console.error('[启动] 管理员自举失败:', e.message); }
 console.log(`[SQLite] app.db 就绪：用户 ${allUsers().length}，学号 ${rosterList().length}，会话 ${db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n}`);
 // 清理已过期会话
 db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
@@ -219,7 +245,10 @@ function loadData() {
     data.users = allUsers();
     return data;
   } catch (error) {
-    console.error('❌ 数据加载失败:', error.message);
+    // 损坏自护（三方评审 S2）：解析失败立即把坏文件改名保留，绝不用默认数据静默覆盖真实数据
+    const corrupt = `${DATA_FILE}.corrupt-${Date.now()}`;
+    try { fs.renameSync(DATA_FILE, corrupt); } catch (e) { /* 原文件不存在等则忽略 */ }
+    console.error('❌ data.json 解析失败，已保留为 ' + corrupt + '（请人工检查恢复）；本次返回空结构且不会写回覆盖真实数据');
     const data = JSON.parse(JSON.stringify(defaultData));
     data.users = allUsers();
     return data;
@@ -269,9 +298,9 @@ function checkUpcomingReservations(minutesAhead = 60) {
     const timeSlot = data.timeSlots.find(t => t.id === r.time_slot_id);
     if (!timeSlot) return;
 
-    // 解析开始时刻，例如 "08:00-09:00" → "08:00"，统一按 UTC 计算，与 toISOString 保持一致
+    // 解析开始时刻，例如 "08:00-09:00" → "08:00"，按本地时区计算（与其他时间判定一致）
     const startStr = timeSlot.time_slot.split('-')[0];
-    const startTime = new Date(`${timeSlot.date}T${startStr}:00Z`);
+    const startTime = new Date(`${timeSlot.date}T${startStr}:00`);
 
     const diffMinutes = (startTime - now) / 60000;
     // 只提醒「尚未开始」且「即将开始」的预约
@@ -310,13 +339,17 @@ setInterval(() => {
 }, 30 * 60 * 1000);
 
 // 保存数据（仅写场地/时段/预约/通知；users 在 SQLite 中单独持久化）
+// 原子写（三方评审 S2）：先写临时文件再 rename，避免写入中途崩溃产生截断 JSON
 function saveData(dataToSave) {
   try {
     const toWrite = { ...dataToSave };
     delete toWrite.users;
-    fs.writeFileSync(DATA_FILE, JSON.stringify(toWrite, null, 2));
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(toWrite, null, 2));
+    fs.renameSync(tmp, DATA_FILE);
   } catch (error) {
     console.error('❌ 数据保存失败:', error.message);
+    try { fs.rmSync(DATA_FILE + '.tmp', { force: true }); } catch (e) { /* 忽略 */ }
   }
 }
 
@@ -328,7 +361,13 @@ const CREDIT_OVERTIME_PENALTY = 1;     // 一次超时使用扣分
 const MAX_ACCOUNTS_PER_STUDENT_ID = 2; // 同一学号最多注册账号数
 
 function currentMonthKey() {
-  return new Date().toISOString().slice(0, 7); // YYYY-MM
+  return localDateStr().slice(0, 7); // YYYY-MM（按本地时区，东八区月末当日切换）
+}
+
+// 本地时区日期串 YYYY-MM-DD（修复混用 UTC 导致的日期偏移）
+function localDateStr(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 // 每月重置信誉分（跨月后首次访问时触发；变更即时写回 SQLite）
@@ -405,7 +444,7 @@ function generateTimeSlots() {
   for (let i = 0; i < 7; i++) {
     const date = new Date(today);
     date.setDate(today.getDate() + i);
-    const dateStr = date.toISOString().split('T')[0];
+    const dateStr = localDateStr(date);
 
     data.venues.forEach(venue => {
       timeSlotsConfig.forEach(slotName => {
@@ -475,8 +514,12 @@ app.post('/api/register', (req, res) => {
       return res.status(400).json({ error: '用户名已存在' });
     }
 
-    // 判断角色：使用admin用户名则分配管理员角色
-    const role = username === (process.env.ADMIN_USERNAME || 'admin') ? 'admin' : 'student';
+    // 安全修复（三方评审共识）：注册一律授予 student 角色，admin 由启动脚本预置，
+    // 保留用户名 admin 禁止通过注册抢占（否则可自助提权为管理员）
+    if (username === (process.env.ADMIN_USERNAME || 'admin')) {
+      return res.status(400).json({ error: '该用户名为系统保留，请更换用户名注册' });
+    }
+    const role = 'student';
     const sid = String(student_id || '').trim();
 
     // 手机号（可选）：填写时必须为中国大陆 11 位手机号
@@ -910,6 +953,11 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
       return res.status(400).json({ error: '该预约已结束，无法取消' });
     }
 
+    // 状态机加固（三方评审）：已核验入场后不能取消（名额已实际占用，人可能仍在场内）
+    if (reservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约已核验入场，不能取消' });
+    }
+
     const wasPending = reservation.status === 'pending';
     data.reservations[reservationIndex].status = 'cancelled';
     data.reservations[reservationIndex].cancelled_at = new Date().toISOString();
@@ -1036,7 +1084,7 @@ app.get('/api/admin/statistics', (req, res) => {
     }
     const data = loadData();
     if (ensureMonthlyCreditReset(data)) saveData(data);
-    const today = new Date().toISOString().split('T')[0];
+    const today = localDateStr();
 
     // 已通过（含历史 confirmed 数据）
     const isApproved = (r) => r.status === 'approved' || r.status === 'confirmed';
@@ -1116,6 +1164,14 @@ app.post('/api/admin/reservations/:id/cancel', (req, res) => {
     }
 
     const targetReservation = data.reservations[reservationIndex];
+
+    // 状态机加固（三方评审）：仅待审批/已通过可取消，且已入场不可取消，防重复取消与误伤
+    if (targetReservation.status !== 'pending' && targetReservation.status !== 'approved') {
+      return res.status(400).json({ error: `当前状态（${targetReservation.status}）不能被取消` });
+    }
+    if (targetReservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约已核验入场，不能取消' });
+    }
     targetReservation.status = 'cancelled';
 
     // 通知被取消的学生
@@ -1288,6 +1344,10 @@ app.post('/api/admin/reservations/:id/no-show', (req, res) => {
     }
     if (reservation.no_show) {
       return res.status(400).json({ error: '该预约已核实过未到场，请勿重复扣分' });
+    }
+    // 状态机加固（三方评审）：已核验入场者不算"未到场"
+    if (reservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约已核验入场，不能标记为未到场' });
     }
 
     const timeSlot = data.timeSlots.find(ts => ts.id === reservation.time_slot_id);
@@ -1686,7 +1746,9 @@ app.post('/api/notifications/check-upcoming', (req, res) => {
 // CSV 单元格转义（处理逗号、引号、换行）
 function csvCell(value) {
   const str = value === undefined || value === null ? '' : String(value);
-  return `"${str.replace(/"/g, '""')}"`;
+  // 防 CSV 公式注入（三方评审）：以 = + - @ 制表符开头的内容加前缀，Excel 不再当公式执行
+  const safe = /^[=+\-@\t]/.test(str) ? "'" + str : str;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 // 发送 CSV 下载（带 UTF-8 BOM，保证 Excel 打开不乱码）
@@ -1756,7 +1818,7 @@ app.get('/api/admin/export/statistics', (req, res) => {
       return res.status(403).json({ error: '仅管理员可执行此操作' });
     }
     const data = loadData();
-    const today = new Date().toISOString().split('T')[0];
+    const today = localDateStr();
     const approved = data.reservations.filter(r => r.status === 'approved' || r.status === 'confirmed');
     const pending = data.reservations.filter(r => r.status === 'pending');
     const rows = [];
@@ -1802,9 +1864,16 @@ app.get('/api/admin/export/statistics', (req, res) => {
   }
 });
 
-// 提供示例数据接口（用于演示）
+// 提供示例数据接口（用于演示；三方评审修复：需管理员会话，防止匿名播种弱口令账号）
 app.get('/api/demo/init', (req, res) => {
   try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) {
+      return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    }
+    if (sessionUser.role !== 'admin') {
+      return res.status(403).json({ error: '仅管理员可执行此操作' });
+    }
     const data = loadData();
     // 检查是否已有示例学生
     const existingStudents = data.users.filter(u => u.username.startsWith('student'));

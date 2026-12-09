@@ -564,23 +564,27 @@ createApp({
     // 学生：离场核验
     const checkOut = async (id) => {
       if (!confirm('确定要核验离场吗？')) return;
-
-      const result = await api.checkOutReservation(id, currentUser.value.id);
-      if (result.success) {
-        let msg = '离场核验成功！';
-        if (result.overtime) {
-          msg += `\n⚠️ 超时 ${result.overtime_minutes} 分钟，已扣除 ${CREDIT_OVERTIME_PENALTY} 分信誉分。`;
-          if (result.credit !== undefined) {
-            msg += `\n当前信誉分：${result.credit}`;
+      try {
+        const result = await api.checkOutReservation(id, currentUser.value.id);
+        if (result.success) {
+          let msg = '离场核验成功！';
+          if (result.overtime) {
+            // 修复（三方评审 A1）：原先引用了未定义的 CREDIT_OVERTIME_PENALTY 导致提示崩溃
+            msg += `\n⚠️ 超时 ${result.overtime_minutes} 分钟，已扣除 ${creditOvertime.value} 分信誉分。`;
+            if (result.credit !== undefined) {
+              msg += `\n当前信誉分：${result.credit}`;
+            }
+          } else {
+            msg += '\n感谢您的准时使用！';
           }
+          alert(msg);
+          await loadMyReservations();
+          await loadNotifications();
         } else {
-          msg += '\n感谢您的准时使用！';
+          alert('核验失败：' + result.error);
         }
-        alert(msg);
-        await loadMyReservations();
-        await loadNotifications();
-      } else {
-        alert('核验失败：' + result.error);
+      } catch (e) {
+        alert('网络错误，离场核验失败：' + e.message);
       }
     };
 
@@ -933,12 +937,8 @@ createApp({
         }
       }
 
-      // 初始化示例数据
-      try {
-        await api.initDemo();
-      } catch (e) {
-        console.log('示例数据已存在');
-      }
+      // 三方评审修复：移除打开页面时自动调用 /api/demo/init（匿名播种弱口令账号）。
+      // 演示数据由管理员登录后在浏览器地址栏访问 /api/demo/init?token=... 手动触发。
     });
 
     return {
@@ -964,6 +964,7 @@ createApp({
       creditMax,
       creditLine,
       creditPenalty,
+      creditOvertime,
 
       // 学生
       studentTab,
