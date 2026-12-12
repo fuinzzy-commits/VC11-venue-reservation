@@ -46,6 +46,18 @@ const check = (id, ok, desc, extra) => {
   // 失败路径 S7：核验不存在的预约 → 404
   res = await api('POST', '/api/reservations/999999999999/checkin', { latitude: 22.71, longitude: 114.34 }, token);
   check(7, res.status === 404 && /预约不存在/.test(res.json.error || ''), '失败路径：核验不存在的预约 → 404', `«${(res.json.error || '').slice(0, 12)}»`);
+  // 主路径 S8：登出后原 token 失效（docs/api.md 会话登出约定）
+  res = await api('POST', '/api/logout', null, token);
+  const loggedOut = res.status === 200 && res.json.success === true;
+  check(8, loggedOut, '主路径：登出返回 success');
+  res = await api('GET', '/api/reservations/my', null, token);
+  check(9, res.status === 401, '失败路径：登出后原 token 访问 → 401（服务端已撤销）');
+  // 失败路径 S10：连续失败触发登录锁定（改动二，用不存在的用户名，不影响真实账号）
+  let lastStatus = 0;
+  for (let i = 0; i < 6; i++) {
+    lastStatus = (await api('POST', '/api/login', { username: 't-lock-smoke', password: 'wrong-' + i })).status;
+  }
+  check(10, lastStatus === 429, '失败路径：连续 6 次失败登录 → 触发限速 429', `最后一次 ${lastStatus}`);
 
   console.log('━'.repeat(56));
   console.log(`  冒烟结论：通过 ${pass}，失败 ${fail}`);

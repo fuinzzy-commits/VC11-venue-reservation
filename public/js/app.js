@@ -239,6 +239,14 @@ createApp({
         return res.json();
       },
 
+      async logout() {
+        const res = await fetch('/api/logout', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + getToken() }
+        });
+        return res.json();
+      },
+
       // ===== 通知相关 =====
       async getNotifications(userId) {
         const res = await fetch(`/api/notifications?user_id=${userId}`, { headers: authHeaders() });
@@ -347,7 +355,13 @@ createApp({
     };
 
     // 退出
-    const handleLogout = () => {
+    const handleLogout = async () => {
+      // 服务端登出（实验六）：撤销当前 token，失败不阻断本地清理
+      try {
+        await api.logout();
+      } catch (e) {
+        console.warn('[登出] 服务端撤销失败:', e.message);
+      }
       // 停止通知轮询
       if (pollingTimer) {
         clearInterval(pollingTimer);

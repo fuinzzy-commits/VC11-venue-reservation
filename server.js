@@ -579,6 +579,18 @@ app.post('/api/register', (req, res) => {
   }
 });
 
+// 登录防爆破（实验六改动二，甲评审 L2）：同用户名连续失败 5 次锁定 5 分钟，成功登录清零
+const LOGIN_MAX_FAILS = 5;
+const LOGIN_LOCK_MS = 5 * 60 * 1000;
+const loginFails = new Map(); // username -> { fails, lockedUntil }
+
+function isLoginLocked(username) {
+  const rec = loginFails.get(username);
+  if (!rec || !rec.lockedUntil) return false;
+  if (Date.now() >= rec.lockedUntil) { loginFails.delete(username); return false; }
+  return true;
+}
+
 // 用户登录
 app.post('/api/login', (req, res) => {
   try {
@@ -589,14 +601,30 @@ app.post('/api/login', (req, res) => {
       return res.status(400).json({ error: '用户名和密码不能为空' });
     }
 
+    // 防爆破：锁定期间即使口令正确也拒绝
+    if (isLoginLocked(username)) {
+      const remain = Math.ceil((loginFails.get(username).lockedUntil - Date.now()) / 60000);
+      return res.status(429).json({ error: `失败次数过多，该账号已临时锁定，请约 ${remain} 分钟后再试` });
+    }
+
     // 跨月首次访问时重置信誉分
     if (ensureMonthlyCreditReset(data)) saveData(data);
 
     const user = data.users.find(u => u.username === username);
 
     if (!user || !verifyPassword(password, user.password)) {
+      const rec = loginFails.get(username) || { fails: 0, lockedUntil: 0 };
+      rec.fails += 1;
+      if (rec.fails >= LOGIN_MAX_FAILS) {
+        rec.lockedUntil = Date.now() + LOGIN_LOCK_MS;
+        console.warn(`[登录] ${username} 连续失败 ${rec.fails} 次，已临时锁定 5 分钟`);
+      }
+      loginFails.set(username, rec);
       return res.status(401).json({ error: '用户名或密码错误' });
     }
+
+    // 登录成功：清除失败计数
+    loginFails.delete(username);
 
     // 旧明文口令自动升级为哈希存储
     if (!user.password.startsWith('scrypt$')) {
@@ -619,6 +647,22 @@ app.post('/api/login', (req, res) => {
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
+});
+
+// 会话登出（实验六，约定见 docs/api.md）：服务端撤销当前 token，前端仅清 localStorage 不算登出
+app.post('/api/logout', (req, res) => {
+  const auth = req.headers['authorization'] || '';
+  const token = auth.startsWith('Bearer ')
+    ? auth.slice(7).trim()
+    : (req.body && req.body.session_token) || (req.query && req.query.token) || '';
+  if (!token) {
+    return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  }
+  const info = db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  if (info.changes === 0) {
+    return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  }
+  res.json({ success: true, message: '已退出登录' });
 });
 
 // 获取所有场地
