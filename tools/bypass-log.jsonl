@@ -1,0 +1,2 @@
+{"time":"2026-12-13T09:41:17.782Z","commit":"9eea29200c","hits":["新增内容疑似sk- 密钥"],"note":"疑似绕过 pre-commit（--no-verify）或钩子未安装，请人工复核"}
+{"time":"2026-12-13T09:41:35.642Z","review":"confirmed-false-positive","commit":"9eea292","finding":"新增内容疑似sk- 密钥","conclusion":"复核确认为《门禁缺点反馈报告.md》红队攻击测试样本（报告作者构造的假值，非真实密钥），免于处理；保留告警记录作为审计痕迹"}
