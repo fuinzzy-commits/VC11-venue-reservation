@@ -1,3 +1,8 @@
+// load .env (not committed)
+var envFs = require('fs'), envPath = require('path');
+// load-env-cn（口令不入库）
+try { envFs.readFileSync(envPath.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(function (l) { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim(); }); } catch (e) {}
+const PORT = +(process.env.TEST_PORT || 3001);
 // 契约测试：入场核验接口契约（依据约定文件 docs/api.md 编写，不依据现有代码）
 // 检查：成功响应字段齐全且类型正确；失败种类与状态码在约定之内。
 // 用法：node test-contract.js（需先启动服务）
@@ -8,7 +13,7 @@ function api(method, urlPath, body, token) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = 'Bearer ' + token;
     if (data) headers['Content-Length'] = Buffer.byteLength(data);
-    const req = http.request({ host: 'localhost', port: 3001, path: urlPath, method, headers }, r => {
+    const req = http.request({ host: 'localhost', port: PORT, path: urlPath, method, headers }, r => {
       let buf = '';
       r.on('data', c => (buf += c));
       r.on('end', () => { try { resolve({ status: r.statusCode, json: JSON.parse(buf) }); } catch (e) { resolve({ status: r.statusCode, json: {} }); } });
@@ -82,4 +87,4 @@ const check = (id, ok, desc, extra) => {
   console.log(`  契约测试结论：通过 ${pass}，失败 ${fail}`);
   console.log('━'.repeat(56));
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error('契约中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('契约中断：', e.stack || e.message || e); process.exit(1); });

@@ -1,54 +1,105 @@
 #!/usr/bin/env node
-// 质量门禁：npm run check
-// 四道检查：①敏感信息扫描 ②数据完整性 ③自动备份（滚动保留 5 份）④一键回归
-// 任何一道失败即退出码 1；未全绿不得提交（AGENTS.md 门禁约定）。
+// 质量门禁：npm run check [-- --quick]
+// 全量四道：①组件自校验+敏感扫描 ②数据完整性 ③回归（随机端口自动起停）④备份（全绿才备份）
+// --quick（pre-commit 对纯文档提交使用）：仅 ①②，不做回归与备份。
+// 组件完整性：tools/integrity.lock 存哈希清单，被改即红（更新须 npm run gate:relock 并注明理由）。
 const { execSync, spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 
 const ROOT = path.join(__dirname, '..');
 const BACKUP_DIR = path.join(ROOT, 'backups');
+const QUICK = process.argv.includes('--quick');
 let failed = 0;
 const section = t => console.log(`\n=== ${t} ===`);
+const sha = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
-// ---------- ① 敏感信息扫描 ----------
-// 判定标准：敏感文件"被 git 跟踪"才算违规（.env 等在本机存在是正常且必需的）
-section('① 敏感信息扫描');
-const BANNED_FILES = ['.env', 'data.users.backup.json'];
-const bannedHit = [];
-const tracked = f => {
-  try { execSync(`git ls-files --error-unmatch "${f}"`, { cwd: ROOT, stdio: 'pipe' }); return true; }
-  catch (e) { return false; }
-};
-for (const f of BANNED_FILES) {
-  if (fs.existsSync(path.join(ROOT, f)) && tracked(f)) bannedHit.push(f + '（被 git 跟踪）');
-}
-for (const f of fs.readdirSync(ROOT)) {
-  if (/^tmp-/.test(f) && !tracked(f)) bannedHit.push(f + '（临时文件，建议删除）');
-}
-// 内容模式：私钥 / 云厂商密钥 / 长令牌赋值（限源码与配置，跳过测试脚本的演示口令）
+// ---------- ①A 门禁组件自校验（红队 D1：防 gate 自改 exit(0) 骗过门禁） ----------
+section('①A 门禁组件自校验');
+const GUARDED = ['tools/gate.js', 'tools/pre-commit.js', 'tools/post-commit.js', 'tools/venue-tool.js', 'tools/registry.json'];
+const LOCK = path.join(__dirname, 'integrity.lock');
+try {
+  if (!fs.existsSync(LOCK)) {
+    console.log('  ⚠ 未找到 tools/integrity.lock，请运行 npm run gate:relock 生成（此前组件改动不受保护）');
+  } else {
+    const lock = JSON.parse(fs.readFileSync(LOCK, 'utf8'));
+    const bad = GUARDED.filter(f => lock[f] && lock[f] !== sha(path.join(ROOT, f)));
+    const missing = GUARDED.filter(f => !lock[f]);
+    if (bad.length) {
+      failed++;
+      bad.forEach(f => console.log(`  ✗ 组件与 integrity.lock 不符: ${f}（若经人工确认修改，请运行 npm run gate:relock 并在提交信息注明理由）`));
+    } else if (missing.length) {
+      failed++;
+      missing.forEach(f => console.log(`  ✗ 组件未登记进 integrity.lock: ${f}`));
+    } else {
+      console.log(`  ✓ ${GUARDED.length} 个门禁组件哈希与清单一致`);
+    }
+  }
+} catch (e) { failed++; console.log(`  ✗ 自校验失败: ${e.message}`); }
+
+// ---------- ①B 敏感信息扫描（红队 2.1/2.2/2.3/2.4：扩模式、跨行、文件名变体、二进制夹带、PII） ----------
+section('①B 敏感信息扫描');
+// 文件名黑名单（大小写不敏感 + 变体前缀）
+const BANNED_FILES = [/^\.env(\.|$)/i, /^env\./i, /\.bak$/i, /^data\.users\.backup\.json$/i, /^backups\//i, /^tmp-/i];
+const BANNED_WHITELIST = [/^\.env\.example$/i]; // 模板文件放行
+// 内容模式（text 原文与去空白拼接版各扫一遍，破跨行拆分）
 const SECRET_PATTERNS = [
-  [/BEGIN [A-Z ]*PRIVATE KEY/, '私钥'],
-  [/sk-[A-Za-z0-9]{16,}/, 'sk- 密钥'],
-  [/(access_token|secret|apikey|api_key|ak)\s*[:=]\s*['"][A-Za-z0-9]{20,}['"]/i, '密钥/令牌赋值'],
-  [/BAIDU_MAP_AK\s*=\s*.{25,}/, '百度 AK']
+  [/BEGIN [A-Z ]*PRIVATE KEY/, '私钥内容'],
+  [/sk-[A-Za-z0-9]{12,}/, 'sk- 密钥'],
+  [/ghp_[A-Za-z0-9]{20,}/, 'GitHub token'],
+  [/github_pat_[A-Za-z0-9_]{20,}/, 'GitHub fine-grained token'],
+  [/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, 'JWT'],
+  [/(access_token|secret|apikey|api_key|ak)\s*[:=]\s*['"][A-Za-z0-9]{12,}['"]/i, '密钥/令牌赋值'],
+  [/password\s*[:=]\s*['"]([^'"]{8,})['"]/, '口令字面量（演示白名单值 123456 除外）'],
+  [/BAIDU_MAP_AK\s*=\s*.{20,}/, '百度 AK'],
+  [/私人令牌\s*[:：]\s*[A-Za-z0-9]{16,}/, '私人令牌']
 ];
-const scanTargets = ['server.js', 'tools/venue-tool.js', 'CONTEXT.md', 'AGENTS.md', 'docs/api.md', 'README.md'];
-const secretHit = [];
-for (const f of scanTargets) {
-  const p = path.join(ROOT, f);
-  if (!fs.existsSync(p)) continue;
-  const text = fs.readFileSync(p, 'utf8');
+const PASSWORD_WHITELIST = new Set(['123456']); // 演示账号唯一允许的演示口令值
+const PII_PATTERNS = [
+  [/[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])\d{3}[\dXx]/, '身份证号'],
+  // 红队复测修正：上下文词后只允许冒号/空白（避免校验文案"手机号，如 138…"误报）
+  [/(?:手机号?|电话|联系方式)[：:\s]{0,3}1[3-9]\d{9}/, '手机号（带上下文）']
+];
+// 仅扫 git 跟踪的中小型文本文件（第三方大库 vue.global.js 除外体积不限）
+function trackedTextFiles() {
+  const list = execSync('git ls-files', { cwd: ROOT }).toString().split(/\r?\n/).filter(Boolean);
+  return list.filter(f => /\.(js|md|json|html|css|txt|csv)$/i.test(f))
+    .filter(f => { const p = path.join(ROOT, f); try { return fs.statSync(p).size <= 1024 * 1024; } catch (e) { return false; } });
+}
+const scanHit = [];
+for (const f of trackedTextFiles()) {
+  const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+  const variants = [text, text.replace(/\s+/g, '')]; // 原文 + 去空白（破跨行拆分）
   for (const [re, label] of SECRET_PATTERNS) {
-    const m = text.match(re);
-    if (m) secretHit.push(`${f} → ${label}`);
+    for (const v of variants) {
+      const m = v.match(re);
+      if (m) {
+        if (label.startsWith('口令') && PASSWORD_WHITELIST.has(m[1])) continue;
+        scanHit.push(`${f} → ${label}`);
+        break;
+      }
+    }
+  }
+  for (const [re, label] of PII_PATTERNS) {
+    if (re.test(text)) { scanHit.push(`${f} → 疑似${label}`); break; }
   }
 }
-if (bannedHit.length || secretHit.length) {
+// 工作区敏感文件（被跟踪才算违规；.env 本机存在属正常）
+const workspaceHit = [];
+for (const f of fs.readdirSync(ROOT)) {
+  if (BANNED_WHITELIST.some(re => re.test(f))) continue;
+  if (BANNED_FILES.some(re => re.test(f)) && !/backups/i.test(f)) {
+    try { execSync(`git ls-files --error-unmatch "${f}"`, { cwd: ROOT, stdio: 'pipe' }); workspaceHit.push(f + '（被 git 跟踪）'); } catch (e) { /* 未跟踪，放行 */ }
+  }
+}
+if (scanHit.length || workspaceHit.length) {
   failed++;
-  bannedHit.forEach(f => console.log(`  ✗ 敏感文件存在且被跟踪风险: ${f}`));
-  secretHit.forEach(f => console.log(`  ✗ 疑似敏感内容: ${f}`));
+  workspaceHit.forEach(f => console.log(`  ✗ 敏感文件被跟踪: ${f}`));
+  [...new Set(scanHit)].slice(0, 10).forEach(f => console.log(`  ✗ 疑似敏感内容: ${f}`));
+  if (scanHit.length > 10) console.log(`  … 另有 ${scanHit.length - 10} 处`);
 } else {
   console.log('  ✓ 无敏感文件、无敏感内容');
 }
@@ -77,9 +128,36 @@ try {
   console.log(`  ✗ 数据读取失败: ${e.message}`);
 }
 
-// ---------- ③ 自动备份（滚动保留 5 份） ----------
-section('③ 数据备份');
-try {
+// ---------- ③ 回归（红队 1.3/B2：随机端口独立实例 + glob 自动收集测试） ----------
+const EXCLUDED_SUITES = new Set([
+  // 历史废弃脚本（被新版取代），排除清单经 AGENTS.md 登记，新增排除须人工确认
+  'test-api.js', 'test-login.js', 'test-final.js', 'test-features.js',
+  'test-checkout-chain.js', // 含 130 秒真实等待，单独手动运行
+  'test-session-check.js', 'test-session-check2.js' // 旧版会话通检，被 test-session-check3.js 取代
+]);
+function collectSuites() {
+  return fs.readdirSync(ROOT)
+    .filter(f => /^test-.*\.js$/i.test(f) && !EXCLUDED_SUITES.has(f))
+    .sort();
+}
+function findFreePort() {
+  return new Promise(resolve => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => resolve(p)); });
+  });
+}
+const probe = port => new Promise(resolve => {
+  const req = require('http').get(`http://localhost:${port}/api/health`, r => { resolve(r.statusCode === 200); req.destroy(); });
+  req.on('error', () => resolve(false));
+  req.setTimeout(1500, () => { req.destroy(); resolve(false); });
+});
+const runSuite = (cmd, port) => {
+  try { execSync(cmd, { cwd: ROOT, stdio: 'inherit', env: { ...process.env, TEST_PORT: String(port) } }); return true; }
+  catch (e) { return false; }
+};
+
+// ---------- ④ 备份（红队 3.2：移到回归之后，全绿才备份，防污染副本进备份链） ----------
+function backup() {
   if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   for (const f of ['data.json', 'app.db']) {
@@ -87,48 +165,43 @@ try {
   }
   const all = fs.readdirSync(BACKUP_DIR).sort();
   const groups = {};
-  all.forEach(f => {
-    const base = f.replace(/\.\d{4}.*/, '');
-    (groups[base] = groups[base] || []).push(f);
-  });
+  all.forEach(f => { const base = f.replace(/\.\d{4}.*/, ''); (groups[base] = groups[base] || []).push(f); });
   let removed = 0;
-  for (const [base, files] of Object.entries(groups)) {
-    while (files.length > 5) {
-      fs.unlinkSync(path.join(BACKUP_DIR, files.shift()));
-      removed++;
-    }
-  }
-  console.log(`  ✓ 已备份 data.json / app.db 到 backups/（本轮清理 ${removed} 份过期备份，每类保留 5 份）`);
-} catch (e) {
-  failed++;
-  console.log(`  ✗ 备份失败: ${e.message}`);
+  for (const files of Object.values(groups)) while (files.length > 5) { fs.unlinkSync(path.join(BACKUP_DIR, files.shift())); removed++; }
+  console.log(`  ✓ 已备份 data.json / app.db 到 backups/（清理 ${removed} 份过期，每类保留 5 份）`);
 }
 
-// ---------- ④ 一键回归（自动起停服务） ----------
-section('④ 一键回归（冒烟/契约/注册/会话）');
-const probe = () => new Promise(resolve => {
-  const req = require('http').get('http://localhost:3001/api/health', r => { resolve(r.statusCode === 200); req.destroy(); });
-  req.on('error', () => resolve(false));
-  req.setTimeout(1500, () => { req.destroy(); resolve(false); });
-});
-const run = cmd => {
-  try { execSync(cmd, { cwd: ROOT, stdio: 'inherit' }); return true; }
-  catch (e) { return false; }
-};
 (async () => {
-  let server = null;
-  const alreadyUp = await probe();
-  if (!alreadyUp) {
-    server = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: 'ignore' });
-    for (let i = 0; i < 20 && !(await probe()); i++) await new Promise(r => setTimeout(r, 300));
+  if (QUICK) {
+    console.log('\n[--quick] 纯文档提交：跳过回归与备份');
+  } else {
+    section('③ 回归（随机端口独立实例，glob 自动收集套件）');
+    const suites = collectSuites();
+    console.log(`  纳入套件：${suites.join(', ')}`);
+    const port = await findFreePort();
+    console.log(`  起独立实例于随机端口 ${port}（不与已运行服务共享 3001）`);
+    const server = spawn(process.execPath, ['server.js'], {
+      cwd: ROOT, stdio: 'ignore',
+      env: { ...process.env, PORT: String(port) }
+    });
+    for (let i = 0; i < 30 && !(await probe(port)); i++) await new Promise(r => setTimeout(r, 300));
+    if (!(await probe(port))) {
+      failed++;
+      console.log('  ✗ 门禁实例未能启动');
+    } else {
+      for (const s of suites) {
+        const ok = runSuite(`node ${s}`, port);
+        console.log(`  ${ok ? '✓' : '✗'} ${s}`);
+        if (!ok) failed++;
+      }
+    }
+    server.kill();
+    console.log('  ✓ 已停止门禁临时实例');
+
+    section('④ 备份（全绿才备份，防污染副本进备份链）');
+    if (failed === 0) backup();
+    else console.log('  ✗ 门禁未全绿，本轮不做备份（防污染副本进入备份链）');
   }
-  const suites = ['test-smoke.js', 'test-contract.js', 'test-register.js', 'test-session-check3.js'];
-  for (const s of suites) {
-    const ok = run(`node ${s}`);
-    console.log(`  ${ok ? '✓' : '✗'} ${s}`);
-    if (!ok) failed++;
-  }
-  if (server) { server.kill(); console.log('  ✓ 已停止门禁临时启动的服务'); }
 
   section('门禁结论');
   console.log(failed === 0 ? '  ✅ 全部通过，允许提交' : `  ❌ ${failed} 项未过，禁止提交（见 AGENTS.md 门禁约定）`);

@@ -40,6 +40,10 @@ if (/\.env/i.test(joined) || /\.\.[\\/]/.test(joined) || /[a-z]:[\\/]/i.test(joi
 // 3) venue_id 与 date 范围
 const venueId = Number(args.venue_id);
 if (args.venue_id !== undefined) {
+  // 红队 V5：先做纯数字字符串校验，防 0x2 等进制字面量被 Number() 收宽
+  if (!/^\d+$/.test(args.venue_id)) {
+    deny('venue_id 必须为十进制数字字符串');
+  }
   const [lo, hi] = registry.rules.arg_limits.venue_id;
   if (!Number.isInteger(venueId) || venueId < lo || venueId > hi) {
     deny(`venue_id 超出允许范围 [${lo}, ${hi}]`);

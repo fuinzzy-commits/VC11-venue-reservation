@@ -23,14 +23,16 @@ npm run smoke      # 仅跑冒烟测试
 
 ## 提交前钩子（pre-commit）安装方法
 
-钩子逻辑在仓库内 `tools/pre-commit.js`，安装只需把它挂到 git 钩子目录（在本仓库克隆后执行一次即可）：
+钩子逻辑在仓库内 `tools/pre-commit.js`（提交拦截）与 `tools/post-commit.js`（入库审计），克隆后执行一次：
 
 ```bash
-# Git Bash / Linux / macOS
-printf '#!/bin/sh\nexec node "$(git rev-parse --show-toplevel)/tools/pre-commit.js"\n' > .git/hooks/pre-commit
+npm run setup      # 安装 pre-commit 与 post-commit 钩子到 .git/hooks/
+npm run gate:relock  # 生成门禁组件哈希清单 tools/integrity.lock（组件改动后需重新执行并注明理由）
 ```
 
-安装后每次 `git commit` 自动执行：拦截密钥/口令/备份文件/临时文件入库，拦截时打印原因并以非 0 状态退出。临时绕过仅限误报且须经人工确认：`git commit --no-verify`（须在提交信息注明理由）。
+安装后每次 `git commit` 自动执行：① 文件名/内容敏感扫描（密钥、口令、PII、备份与临时文件，含跨行拆分与二进制夹带嗅探）；② 代码文件改动强制执行完整 `npm run check`（随机端口独立实例回归）。拦截时打印原因并以非 0 状态退出。
+
+绕过说明：`git commit --no-verify` 可跳过 pre-commit，但 post-commit 审计不可跳过——命中敏感规则的提交会记录到 `tools/bypass-log.jsonl` 并在控制台警告，须人工复核。
 
 ## 规则与约定
 

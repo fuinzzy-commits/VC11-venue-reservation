@@ -1,3 +1,4 @@
+const PORT = +(process.env.TEST_PORT || 3001);
 // 实验四：性能对照——主路径最常用一步（登录接口）测 50 次
 // 用法：node perf-test.js [次数，默认50]
 // 输出：中位数、平均、最慢、最快。登录涉及 scrypt 加盐哈希计算，是服务端最重的常规操作。
@@ -9,7 +10,7 @@ function loginOnce() {
     const data = JSON.stringify({ username: 'student1', password: '123456' });
     const t0 = process.hrtime.bigint();
     const req = http.request({
-      host: 'localhost', port: 3001, path: '/api/login', method: 'POST',
+      host: 'localhost', port: PORT, path: '/api/login', method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }
     }, res => {
       let buf = '';
@@ -41,4 +42,4 @@ function loginOnce() {
   const avg = times.reduce((a, b) => a + b, 0) / N;
   console.log(`成功 ${okCount}/${N}`);
   console.log(`中位数 ${median.toFixed(1)} ms | 平均 ${avg.toFixed(1)} ms | 最快 ${fastest.toFixed(1)} ms | 最慢 ${slowest.toFixed(1)} ms`);
-})().catch(e => { console.error('测试中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('测试中断：', e.stack || e.message || e); process.exit(1); });

@@ -1,3 +1,8 @@
+// load .env (not committed)
+var envFs = require('fs'), envPath = require('path');
+// load-env-cn（口令不入库）
+try { envFs.readFileSync(envPath.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(function (l) { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim(); }); } catch (e) {}
+const PORT = +(process.env.TEST_PORT || 3001);
 // 注册格式与入学名单校验通检（幂等：每次运行使用唯一用户名/学号，可重复执行）
 const http = require('http');
 function api(method, urlPath, body, token) {
@@ -6,7 +11,7 @@ function api(method, urlPath, body, token) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = 'Bearer ' + token;
     if (data) headers['Content-Length'] = Buffer.byteLength(data);
-    const req = http.request({ host: 'localhost', port: 3001, path: urlPath, method, headers }, r => {
+    const req = http.request({ host: 'localhost', port: PORT, path: urlPath, method, headers }, r => {
       let buf = '';
       r.on('data', c => (buf += c));
       r.on('end', () => resolve({ status: r.statusCode, json: JSON.parse(buf) }));
@@ -25,7 +30,7 @@ const check = (id, ok, desc, res) => {
 };
 
 (async () => {
-  let res = await api('POST', '/api/login', { username: 'admin', password: 'admin123' });
+  let res = await api('POST', '/api/login', { username: 'admin', password: process.env.ADMIN_PASSWORD });
   const adminToken = res.json.token;
   res = await api('POST', '/api/login', { username: 'student1', password: '123456' });
   const stuToken = res.json.token;
@@ -71,4 +76,4 @@ const check = (id, ok, desc, res) => {
   line(`  注册校验通检结论：通过 ${pass}，失败 ${fail}`);
   line('━'.repeat(60));
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error('中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('中断：', e.stack || e.message || e); process.exit(1); });

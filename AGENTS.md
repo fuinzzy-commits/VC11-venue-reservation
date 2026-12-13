@@ -22,5 +22,12 @@
 
 ## 门禁（每轮迭代必须过）
 
-`npm run check` —— 敏感扫描、数据完整性、自动备份、一键回归（冒烟/契约/注册/会话）。
-未全绿不得提交；提交前 `tools/pre-commit.js` 会再做一次拦截。
+`npm run check` —— 组件自校验、敏感扫描、数据完整性、一键回归（随机端口自动起停）、全绿后自动备份。
+未全绿不得提交；提交时 `tools/pre-commit.js` 会**强制执行**门禁（代码文件改动=完整回归，纯文档=quick 检查），`tools/post-commit.js` 对已入库内容做敏感审计（绕过 --no-verify 会记录到 `tools/bypass-log.jsonl`）。
+
+## 门禁组件与回归套件管理（实验六红队检验后新增）
+
+1. 门禁组件（tools/gate.js、pre-commit.js、post-commit.js、venue-tool.js、registry.json）受 `tools/integrity.lock` 哈希清单保护：改动组件后必须 `npm run gate:relock` 并在提交信息注明理由；未经 relock 的改动会被门禁①红。
+2. 回归套件由门禁自动收集根目录全部 `test-*.js`，**新测试脚本无需登记即自动纳入**。
+3. 排除清单（经人工确认登记，新增排除须评审）：`test-checkout-chain.js`（含 130 秒真实等待，单独手动运行）。历史废弃脚本（test-api/debug×3/features/final/fixed/login/my-reservations×2/new-server/reservation、session-check×2、add-admin、create-admin、debug×2）已于 2026-12-13 经评审清理删除——其中 add-admin.js/create-admin.js 含明文口令，是门禁敏感扫描的漏报根因。
+4. 安装钩子：`npm run setup`（详见 README）。

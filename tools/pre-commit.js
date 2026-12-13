@@ -1,42 +1,81 @@
 #!/usr/bin/env node
-// 提交拦截（pre-commit）：只拦"本次将提交的内容"，不扫全仓库。
-// 规则依据 AGENTS.md 禁止栏：禁交 .env/备份/临时文件、禁交密钥口令令牌。
-// 安装方式见 tools/install-hook.md；拦截时打印原因并以退出码 1 终止提交。
+// 提交拦截（pre-commit）：红队报告修复版。
+// ① 文件名黑名单（大小写不敏感+变体）② 内容级扫描（扩模式/跨行/文本嗅探/PII）
+// ③ 强制链（红队 1.1）：staged 含代码文件 → 强制执行完整 npm run check；纯文档 → gate --quick。
+// 拦截时打印原因并以非 0 退出。绕过（--no-verify）会被 post-commit 审计捕获。
 const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const BANNED = [/^\.env$/, /\.bak$/, /^data\.users\.backup\.json$/, /^backups\//, /^tmp-/];
-// 内容级模式（仅对将提交的文本文件）；测试脚本的演示口令白名单放行
+const BANNED = [
+  /^\.env(\.|$)/i, /^env\./i, /\.bak$/i, /^data\.users\.backup\.json$/i,
+  /^backups\//i, /^tmp-/i, /\.(pem|key)$/i // 红队 2.2/2.3：变体与密钥文件名
+];
+// 内容模式（对原文与去空白拼接各扫一遍）；password 字面量白名单：演示值 123456
 const PATTERNS = [
   [/BEGIN [A-Z ]*PRIVATE KEY/, '私钥内容'],
-  [/sk-[A-Za-z0-9]{16,}/, 'sk- 密钥'],
-  [/(access_token|secret|apikey|api_key)\s*[:=]\s*['"][A-Za-z0-9]{20,}['"]/i, '密钥/令牌赋值'],
-  [/[A-Za-z0-9]{32,}\s*(?:访问|令牌|token).{0,4}(?:生成|创建)|私人令牌[:：]\s*[A-Za-z0-9]{20,}/, '私人令牌']
+  [/sk-[A-Za-z0-9]{12,}/, 'sk- 密钥'],
+  [/ghp_[A-Za-z0-9]{20,}/, 'GitHub token'],
+  [/github_pat_[A-Za-z0-9_]{20,}/, 'GitHub fine-grained token'],
+  [/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, 'JWT'],
+  [/(access_token|secret|apikey|api_key|ak)\s*[:=]\s*['"][A-Za-z0-9]{12,}['"]/i, '密钥/令牌赋值'],
+  [/password\s*[:=]\s*['"]([^'"]{8,})['"]/i, '口令字面量'],
+  [/BAIDU_MAP_AK\s*=\s*.{20,}/, '百度 AK'],
+  [/私人令牌\s*[:：]\s*[A-Za-z0-9]{16,}/, '私人令牌']
+];
+const PASSWORD_WHITELIST = new Set(['123456']);
+const PII = [
+  [/[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])\d{3}[\dXx]/, '身份证号'],
+  [/(?:手机号?|电话|联系方式)[：:\s]{0,3}1[3-9]\d{9}/, '手机号（带上下文）']
 ];
 
 const files = execSync('git diff --cached --name-only --diff-filter=ACMR', { cwd: ROOT })
   .toString().split(/\r?\n/).filter(Boolean);
-
 if (!files.length) process.exit(0);
 
 const hits = [];
+let hasCode = false;
 for (const f of files) {
   if (BANNED.some(re => re.test(f))) { hits.push(`文件在禁止清单: ${f}`); continue; }
+  if (/\.(js|json|html|css|vue)$/i.test(f) || /^server\.js$/i.test(f)) hasCode = true;
   const p = path.join(ROOT, f);
-  if (!fs.existsSync(p) || fs.statSync(p).size > 2 * 1024 * 1024) continue;
-  if (/\.(png|jpg|jpeg|gif|zip|db)$/i.test(f)) continue; // 二进制跳过内容扫描
-  const text = fs.readFileSync(p, 'utf8');
+  if (!fs.existsSync(p)) continue;
+  const buf = fs.readFileSync(p);
+  // 红队 2.3：不再按扩展名跳过——二进制（含 null 字节）跳过，文本一律扫（密钥改名 key.png 也拦）
+  if (buf.includes(0)) continue;
+  const text = buf.toString('utf8');
+  const variants = [text, text.replace(/\s+/g, '')]; // 红队 2.1 攻击 2：跨行拆分
   for (const [re, label] of PATTERNS) {
-    if (re.test(text)) { hits.push(`${f} → 疑似${label}`); break; }
+    let hit = false;
+    for (const v of variants) {
+      const m = v.match(re);
+      if (m) {
+        if (label === '口令字面量' && PASSWORD_WHITELIST.has(m[1])) continue;
+        hits.push(`${f} → 疑似${label}`); hit = true; break;
+      }
+    }
+    if (hit) break;
+  }
+  for (const [re, label] of PII) {
+    if (re.test(text)) { hits.push(`${f} → 疑似${label}（AGENTS.md 禁止栏 3）`); break; }
   }
 }
 
 if (hits.length) {
   console.error('\n❌ 提交被门禁拦截（依据 AGENTS.md 禁止栏）：');
   hits.forEach(h => console.error('   - ' + h));
-  console.error('   处理：移除违禁内容后重试；如确属误报，经人工确认后可用 git commit --no-verify 并在提交信息中注明理由。\n');
+  console.error('   绕过（--no-verify）将被 post-commit 审计记录到 tools/bypass-log.jsonl。\n');
+  process.exit(1);
+}
+
+// 红队 1.1 强制链：代码改动必须完整过门禁；纯文档仅 quick 检查
+const mode = hasCode ? '' : '--quick';
+console.log(`✓ 内容扫描通过（${files.length} 个文件），执行质量门禁${hasCode ? '（含代码，全量回归）' : '（纯文档，--quick）'}……`);
+try {
+  execSync(`node "${path.join(__dirname, 'gate.js')}" ${mode}`.trim(), { cwd: ROOT, stdio: 'inherit' });
+} catch (e) {
+  console.error('\n❌ 质量门禁未全绿，提交被拦截（AGENTS.md：未全绿不得提交）。\n');
   process.exit(1);
 }
 console.log('✓ pre-commit 门禁通过（' + files.length + ' 个文件）');

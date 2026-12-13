@@ -7,7 +7,9 @@
     "start": "node server.js",
     "dev": "node server.js",
     "check": "node tools/gate.js",
-    "smoke": "node test-smoke.js"
+    "smoke": "node test-smoke.js",
+    "setup": "node tools/install-hooks.js",
+    "gate:relock": "node tools/relock.js"
   },
   "keywords": ["gym", "reservation", "campus"],
   "author": "",

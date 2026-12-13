@@ -1,3 +1,8 @@
+// load .env (not committed)
+var envFs = require('fs'), envPath = require('path');
+// load-env-cn（口令不入库）
+try { envFs.readFileSync(envPath.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(function (l) { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim(); }); } catch (e) {}
+const PORT = +(process.env.TEST_PORT || 3001);
 // 会话迁移通检（第三批）：审批/未到场/我的预约之外的全部剩余接口
 // 用法：node test-session-check3.js （需先启动服务）
 const http = require('http');
@@ -10,7 +15,7 @@ function api(method, urlPath, body, token) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = 'Bearer ' + token;
     if (data) headers['Content-Length'] = Buffer.byteLength(data);
-    const req = http.request({ host: 'localhost', port: 3001, path: urlPath, method, headers }, res => {
+    const req = http.request({ host: 'localhost', port: PORT, path: urlPath, method, headers }, res => {
       let buf = '';
       res.on('data', c => (buf += c));
       res.on('end', () => resolve({ status: res.statusCode, json: (() => { try { return JSON.parse(buf); } catch (e) { return { raw: buf.slice(0, 80) }; } })() }));
@@ -31,7 +36,7 @@ function check(id, cond, desc) {
 (async () => {
   let res = await api('POST', '/api/login', { username: 'student1', password: '123456' });
   const stuToken = res.json.token, stuId = res.json.user.id;
-  res = await api('POST', '/api/login', { username: 'admin', password: 'admin123' });
+  res = await api('POST', '/api/login', { username: 'admin', password: process.env.ADMIN_PASSWORD });
   const adminToken = res.json.token;
   line('student1 / admin 登录成功\n');
 
@@ -82,7 +87,7 @@ function check(id, cond, desc) {
   // 导出接口返回 CSV 文本而非 JSON，单独验证
   await new Promise(r2 => setTimeout(r2, 100));
   const csvOk = await new Promise((resolve) => {
-    http.request({ host: 'localhost', port: 3001, path: '/api/admin/export/reservations?token=' + adminToken, method: 'GET' }, r => {
+    http.request({ host: 'localhost', port: PORT, path: '/api/admin/export/reservations?token=' + adminToken, method: 'GET' }, r => {
       let buf = '';
       r.on('data', c => (buf += c));
       r.on('end', () => resolve(r.statusCode === 200 && buf.includes('预约ID')));
@@ -99,4 +104,4 @@ function check(id, cond, desc) {
   line(`  第三批通检结论：通过 ${pass}，失败 ${fail}`);
   line('━'.repeat(60));
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error('通检中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('通检中断：', e.stack || e.message || e); process.exit(1); });

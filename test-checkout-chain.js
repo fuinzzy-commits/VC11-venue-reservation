@@ -1,3 +1,4 @@
+const PORT = +(process.env.TEST_PORT || 3001);
 // 实验四：贯通"离场核验 → 超时扣分 → 信誉分自动驳回"链路实测
 // 用法：node test-checkout-chain.js （需先启动服务，全程约 2 分钟）
 // 链路原理：预约接口要求时段尚未结束，因此让时段结束时间落在未来 1 分钟：
@@ -18,7 +19,7 @@ function api(method, urlPath, body) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
     const req = http.request({
-      host: 'localhost', port: 3001, path: urlPath, method,
+      host: 'localhost', port: PORT, path: urlPath, method,
       headers: { 'Content-Type': 'application/json', ...(AUTH_TOKEN ? { 'Authorization': 'Bearer ' + AUTH_TOKEN } : {}), ...(data ? { 'Content-Length': Buffer.byteLength(data) } : {}) }
     }, res => {
       let buf = '';
@@ -106,5 +107,5 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   console.log(`  链路贯通结论：预约 ✓  入场核验 ${checkedIn ? '✓' : '✗'}  超时扣分 ${deducted ? '✓' : '✗'}  扣分落库(SQLite) ${deductedDb ? '✓' : '✗'}  低分自动驳回 ${rejectedLowCredit ? '✓' : '✗'}`);
   console.log('━'.repeat(60));
   if (!checkedIn || !deducted || !deductedDb || !rejectedLowCredit) process.exit(1);
-})().catch(e => { console.error('链路中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('链路中断：', e.stack || e.message || e); process.exit(1); });
 

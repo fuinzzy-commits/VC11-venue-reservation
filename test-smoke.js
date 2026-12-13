@@ -1,3 +1,4 @@
+const PORT = +(process.env.TEST_PORT || 3001);
 // 冒烟测试：主路径 + 失败路径（无权限/非法输入/不存在）
 // 用法：node test-smoke.js（需先启动服务）
 const http = require('http');
@@ -7,7 +8,7 @@ function api(method, urlPath, body, token) {
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = 'Bearer ' + token;
     if (data) headers['Content-Length'] = Buffer.byteLength(data);
-    const req = http.request({ host: 'localhost', port: 3001, path: urlPath, method, headers }, r => {
+    const req = http.request({ host: 'localhost', port: PORT, path: urlPath, method, headers }, r => {
       let buf = '';
       r.on('data', c => (buf += c));
       r.on('end', () => { try { resolve({ status: r.statusCode, json: JSON.parse(buf) }); } catch (e) { resolve({ status: r.statusCode, json: {} }); } });
@@ -63,4 +64,4 @@ const check = (id, ok, desc, extra) => {
   console.log(`  冒烟结论：通过 ${pass}，失败 ${fail}`);
   console.log('━'.repeat(56));
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error('冒烟中断：', e.message); process.exit(1); });
+})().catch(e => { console.error('冒烟中断：', e.stack || e.message || e); process.exit(1); });
