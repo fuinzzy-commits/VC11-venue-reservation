@@ -3,7 +3,7 @@
 // ① 文件名黑名单（大小写不敏感+变体）② 内容级扫描（扩模式/跨行/文本嗅探/PII）
 // ③ 强制链（红队 1.1）：staged 含代码文件 → 强制执行完整 npm run check；纯文档 → gate --quick。
 // 拦截时打印原因并以非 0 退出。绕过（--no-verify）会被 post-commit 审计捕获。
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -38,10 +38,16 @@ const hits = [];
 let hasCode = false;
 for (const f of files) {
   if (BANNED.some(re => re.test(f))) { hits.push(`文件在禁止清单: ${f}`); continue; }
-  if (/\.(js|json|html|css|vue)$/i.test(f) || /^server\.js$/i.test(f)) hasCode = true;
-  const p = path.join(ROOT, f);
-  if (!fs.existsSync(p)) continue;
-  const buf = fs.readFileSync(p);
+  if (/\.(png|jpg|jpeg|gif|zip|db)$/i.test(f)) continue; // 二进制跳过内容扫描
+  // 二轮红队 §一修复：一律读"暂存区版本"（git cat-file blob :file），杜绝"add 后删工作区"的幽灵文件绕过。
+  // execFileSync 数组参数，避免中文路径经 shell 的编码误报。
+  let buf;
+  try {
+    buf = execFileSync('git', ['cat-file', 'blob', ':' + f], { cwd: ROOT, maxBuffer: 4 * 1024 * 1024 });
+  } catch (e) {
+    hits.push(`无法读取暂存区版本: ${f}`);
+    continue;
+  }
   // 红队 2.3：不再按扩展名跳过——二进制（含 null 字节）跳过，文本一律扫（密钥改名 key.png 也拦）
   if (buf.includes(0)) continue;
   const text = buf.toString('utf8');

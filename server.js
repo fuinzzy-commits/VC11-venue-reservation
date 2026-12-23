@@ -484,10 +484,12 @@ try {
 
 // ============ API 路由 ============
 
-// 健康检查（返回服务器实际监听地址，便于局域网其他设备访问）
+// 健康检查（返回版本号与局域网地址；课件坑 2：接口返回当前版本号，发布说不清运行的是哪版）
+const APP_VERSION = require('./package.json').version;
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
+    version: APP_VERSION,
     timestamp: new Date().toISOString(),
     lan_addresses: getLanAddresses().map(ip => `http://${ip}:${PORT}`)
   });
@@ -506,6 +508,12 @@ app.post('/api/register', (req, res) => {
 
     if (!username || !password || !name) {
       return res.status(400).json({ error: '用户名、密码、姓名为必填项' });
+    }
+
+    // 输入消毒（二轮报告 §六/§八）：用户名字符白名单，杜绝路径式/脚本式用户名入库（存储型 XSS 载体）；
+    // 其余字段（id/role 等）只取显式声明的白名单字段，req.body 多余字段一律不透传
+    if (!/^[\w\u4e00-\u9fa5\-]{2,32}$/.test(username)) {
+      return res.status(400).json({ error: '用户名只允许中英文、数字、下划线、连字符（2–32 位）' });
     }
 
     // 检查用户名是否已存在
@@ -579,16 +587,38 @@ app.post('/api/register', (req, res) => {
   }
 });
 
-// 登录防爆破（实验六改动二，甲评审 L2）：同用户名连续失败 5 次锁定 5 分钟，成功登录清零
+// 登录防爆破（实验六改动二，甲评审 L2）：同用户名连续失败 5 次锁定 5 分钟，成功登录清零。
+// 二轮报告 §三修复：① 键规整 toLowerCase().trim()，堵大小写/空白变体绕过与误伤；
+// ② 锁定状态落 SQLite（login_locks 表），服务重启不清零。
 const LOGIN_MAX_FAILS = 5;
 const LOGIN_LOCK_MS = 5 * 60 * 1000;
-const loginFails = new Map(); // username -> { fails, lockedUntil }
+db.exec(`CREATE TABLE IF NOT EXISTS login_locks (
+  username_key TEXT PRIMARY KEY,
+  fails INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0
+)`);
 
-function isLoginLocked(username) {
-  const rec = loginFails.get(username);
-  if (!rec || !rec.lockedUntil) return false;
-  if (Date.now() >= rec.lockedUntil) { loginFails.delete(username); return false; }
+function lockKey(username) {
+  return String(username).toLowerCase().trim();
+}
+function isLoginLocked(key) {
+  const row = db.prepare('SELECT fails, locked_until FROM login_locks WHERE username_key = ?').get(key);
+  if (!row || !row.locked_until) return false;
+  if (Date.now() >= row.locked_until) { db.prepare('DELETE FROM login_locks WHERE username_key = ?').run(key); return false; }
   return true;
+}
+function recordLoginFail(key) {
+  const row = db.prepare('SELECT fails FROM login_locks WHERE username_key = ?').get(key);
+  const fails = (row ? row.fails : 0) + 1;
+  const lockedUntil = fails >= LOGIN_MAX_FAILS ? Date.now() + LOGIN_LOCK_MS : 0;
+  db.prepare(`INSERT INTO login_locks (username_key, fails, locked_until) VALUES (?, ?, ?)
+    ON CONFLICT(username_key) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until`)
+    .run(key, fails, lockedUntil);
+  if (lockedUntil) console.warn(`[登录] ${key} 连续失败 ${fails} 次，已临时锁定 5 分钟`);
+  return lockedUntil;
+}
+function clearLoginFail(key) {
+  db.prepare('DELETE FROM login_locks WHERE username_key = ?').run(key);
 }
 
 // 用户登录
@@ -600,10 +630,12 @@ app.post('/api/login', (req, res) => {
     if (!username || !password) {
       return res.status(400).json({ error: '用户名和密码不能为空' });
     }
+    const key = lockKey(username);
 
     // 防爆破：锁定期间即使口令正确也拒绝
-    if (isLoginLocked(username)) {
-      const remain = Math.ceil((loginFails.get(username).lockedUntil - Date.now()) / 60000);
+    if (isLoginLocked(key)) {
+      const row = db.prepare('SELECT locked_until FROM login_locks WHERE username_key = ?').get(key);
+      const remain = Math.ceil((row.locked_until - Date.now()) / 60000);
       return res.status(429).json({ error: `失败次数过多，该账号已临时锁定，请约 ${remain} 分钟后再试` });
     }
 
@@ -613,18 +645,15 @@ app.post('/api/login', (req, res) => {
     const user = data.users.find(u => u.username === username);
 
     if (!user || !verifyPassword(password, user.password)) {
-      const rec = loginFails.get(username) || { fails: 0, lockedUntil: 0 };
-      rec.fails += 1;
-      if (rec.fails >= LOGIN_MAX_FAILS) {
-        rec.lockedUntil = Date.now() + LOGIN_LOCK_MS;
-        console.warn(`[登录] ${username} 连续失败 ${rec.fails} 次，已临时锁定 5 分钟`);
+      const lockedAt = recordLoginFail(key);
+      if (lockedAt) {
+        return res.status(429).json({ error: '失败次数过多，该账号已临时锁定 5 分钟' });
       }
-      loginFails.set(username, rec);
       return res.status(401).json({ error: '用户名或密码错误' });
     }
 
     // 登录成功：清除失败计数
-    loginFails.delete(username);
+    clearLoginFail(key);
 
     // 旧明文口令自动升级为哈希存储
     if (!user.password.startsWith('scrypt$')) {
@@ -663,6 +692,23 @@ app.post('/api/logout', (req, res) => {
     return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
   }
   res.json({ success: true, message: '已退出登录' });
+});
+
+// 全端下线（实验七，约定见 docs/api.md）：撤销当前用户名下的全部 token
+app.post('/api/logout-all', (req, res) => {
+  const auth = req.headers['authorization'] || '';
+  const token = auth.startsWith('Bearer ')
+    ? auth.slice(7).trim()
+    : (req.body && req.body.session_token) || (req.query && req.query.token) || '';
+  if (!token) {
+    return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  }
+  const me = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
+  if (!me || Date.now() > me.expires_at) {
+    return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  }
+  const info = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(me.user_id);
+  res.json({ success: true, message: `已下线全部设备（撤销 ${info.changes} 个会话，含本次）` });
 });
 
 // 获取所有场地
@@ -1789,10 +1835,14 @@ app.post('/api/notifications/check-upcoming', (req, res) => {
 
 // CSV 单元格转义（处理逗号、引号、换行）
 function csvCell(value) {
-  const str = value === undefined || value === null ? '' : String(value);
-  // 防 CSV 公式注入（三方评审）：以 = + - @ 制表符开头的内容加前缀，Excel 不再当公式执行
-  const safe = /^[=+\-@\t]/.test(str) ? "'" + str : str;
-  return `"${safe.replace(/"/g, '""')}"`;
+  let str = value === undefined || value === null ? '' : String(value);
+  // 防 CSV 公式注入（二轮报告 §二）：换行后的"新行首"同样会被 Excel 当公式执行，
+  // 且全角 ＝＋、前导空白均为变体——含任何 [\r\n\v\f] 的字段统一压平并加前缀，宁枉勿纵
+  const hasBreak = /[\r\n\v\f]/.test(str);
+  const startsDangerous = /^[=\+\-@\t\uFF1D\uFF0B]/.test(str.trimStart());
+  if (hasBreak) str = str.replace(/[\r\n\v\f]+/g, ' ');
+  if (hasBreak || startsDangerous) str = "'" + str;
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 // 发送 CSV 下载（带 UTF-8 BOM，保证 Excel 打开不乱码）
@@ -1968,6 +2018,18 @@ function getLanAddresses() {
   } catch (e) { /* 忽略网卡枚举失败 */ }
   return out;
 }
+
+// 统一错误中间件（二轮报告 §五）：不向客户端泄漏堆栈、绝对路径与依赖结构
+app.use((err, req, res, next) => {
+  console.error('[服务器错误]', err.message);
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: '请求体过大' });
+  }
+  if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: '请求体 JSON 格式错误' });
+  }
+  res.status(err.status || 500).json({ error: '服务器内部错误' });
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n================================`);

@@ -11,7 +11,7 @@
 Authorization: Bearer <token>
 ```
 
-`token` 由登录/注册成功响应返回（`{"success":true,"token":"...","user":{...}}`），24 小时过期，服务重启后失效需重新登录。
+`token` 由登录/注册成功响应返回（`{"success":true,"token":"...","user":{...}}`），24 小时过期。会话持久化存储，**服务重启后仍有效**（二轮报告 §四：文档与实现已对齐）；需要紧急下线全部会话时调用 `POST /api/logout-all`（携带本人 token，撤销该用户全部 token，见下方约定）。
 
 ## 请求
 
@@ -80,3 +80,21 @@ Authorization: Bearer <token>
 失败：未携带/无效 token → `401 { "error": "未登录或会话已过期，请重新登录" }`。
 
 效果约定：登出后用原 token 访问任何需身份接口必须得到 401；重复登出同一 token 同样返回 401（幂等安全）。
+
+## 全端下线（实验七新增约定）
+
+```
+POST /api/logout-all
+Authorization: Bearer <token>
+```
+
+撤销**当前用户名下的全部 token**（换设备/怀疑泄露/修改口令后使用）。同一用户名的多个 token 中，只要有一个有效即可调用；调用后该用户所有旧 token 全部失效。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| success | boolean | true |
+| message | string | 提示文字（含撤销数量） |
+
+失败：未携带/无效 token → `401 { "error": "未登录或会话已过期，请重新登录" }`。
+
+效果约定：调用后该用户任一旧 token 访问需身份接口必须得到 401。
