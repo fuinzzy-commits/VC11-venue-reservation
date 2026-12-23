@@ -65,8 +65,10 @@ const PII_PATTERNS = [
 ];
 // 仅扫 git 跟踪的中小型文本文件（第三方大库 vue.global.js 除外体积不限）
 function trackedTextFiles() {
-  const list = execSync('git ls-files', { cwd: ROOT }).toString().split(/\r?\n/).filter(Boolean);
+  // -z：中文路径不做八进制转义（红队二轮同款问题）
+  const list = execSync('git ls-files -z', { cwd: ROOT }).toString('utf8').split('\0').filter(Boolean);
   return list.filter(f => /\.(js|md|json|html|css|txt|csv)$/i.test(f))
+    .filter(f => !f.startsWith('reports/')) // 评审报告含攻击样本字样，属文档引用豁免（AGENTS 登记）
     .filter(f => { const p = path.join(ROOT, f); try { return fs.statSync(p).size <= 1024 * 1024; } catch (e) { return false; } });
 }
 const scanHit = [];
@@ -136,7 +138,9 @@ const EXCLUDED_SUITES = new Set([
   'test-session-check.js', 'test-session-check2.js' // 旧版会话通检，被 test-session-check3.js 取代
 ]);
 function collectSuites() {
-  return fs.readdirSync(ROOT)
+  const testsDir = path.join(ROOT, 'tests');
+  if (!fs.existsSync(testsDir)) return [];
+  return fs.readdirSync(testsDir)
     .filter(f => /^test-.*\.js$/i.test(f) && !EXCLUDED_SUITES.has(f))
     .sort();
 }
@@ -190,7 +194,7 @@ function backup() {
       console.log('  ✗ 门禁实例未能启动');
     } else {
       for (const s of suites) {
-        const ok = runSuite(`node ${s}`, port);
+        const ok = runSuite(`node tests/${s}`, port);
         console.log(`  ${ok ? '✓' : '✗'} ${s}`);
         if (!ok) failed++;
       }

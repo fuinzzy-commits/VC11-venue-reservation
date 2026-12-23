@@ -1,7 +1,7 @@
 {
-  "tools/gate.js": "ee886c327795a96d3d9fc57e0f78ed2e43ed3e69b7c99251a01cc4e95be12d0d",
-  "tools/pre-commit.js": "7d67f4f4e23fa5965939cbe8e9d903b023a25fcd1dbd517259bde86123822fee",
-  "tools/post-commit.js": "ea1b6652cd44f2efef185bdc82449f2270a38aa8f62ef784dbb05a91e77aee4f",
+  "tools/gate.js": "999a52c7d23b2c8f556c364ea5eb958b75c7b3738539f337c5602d13bbd7dfe5",
+  "tools/pre-commit.js": "7ce384d8a242de557e0fff3ac6f830692f78b4973a4fb8a46b9f082b51a4639e",
+  "tools/post-commit.js": "a1db358c8564ca070bafcd21e158feb81e65210f7cc19e8c8e0e609a47b949b9",
   "tools/venue-tool.js": "dc8239b25f27721d80d47187a97b432bb5a86df5c26294e68186267d4b995e9a",
   "tools/registry.json": "05a83569e29d6bcca8d25261411485ef01f17cb57d21a25b203181c26d899741"
 }

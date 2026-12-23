@@ -30,8 +30,9 @@ const PII = [
   [/(?:手机号?|电话|联系方式)[：:\s]{0,3}1[3-9]\d{9}/, '手机号（带上下文）']
 ];
 
-const files = execSync('git diff --cached --name-only --diff-filter=ACMR', { cwd: ROOT })
-  .toString().split(/\r?\n/).filter(Boolean);
+// -z：路径以 NUL 分隔且不做八进制转义（中文路径必须用此形式，否则引号加转义串会被当字面路径）
+const files = execSync('git diff --cached --name-only --diff-filter=ACMR -z', { cwd: ROOT })
+  .toString('utf8').split('\0').filter(Boolean);
 if (!files.length) process.exit(0);
 
 const hits = [];
@@ -49,6 +50,7 @@ for (const f of files) {
     continue;
   }
   // 红队 2.3：不再按扩展名跳过——二进制（含 null 字节）跳过，文本一律扫（密钥改名 key.png 也拦）
+  if (f.startsWith('reports/')) continue; // 评审报告含攻击样本字样，属文档引用豁免（文件名黑名单仍拦）
   if (buf.includes(0)) continue;
   const text = buf.toString('utf8');
   const variants = [text, text.replace(/\s+/g, '')]; // 红队 2.1 攻击 2：跨行拆分

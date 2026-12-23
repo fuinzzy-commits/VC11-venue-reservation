@@ -22,8 +22,9 @@ try {
   const head = execSync('git log -1 --format=%H', { cwd: ROOT }).toString().trim();
   const diff = execSync(`git show ${head} --unified=0 --format=`, { cwd: ROOT }).toString();
   const added = diff.split(/\r?\n/).filter(l => l.startsWith('+') && !l.startsWith('+++')).map(l => l.slice(1));
-  const newFiles = execSync(`git show ${head} --name-only --format= --diff-filter=A`, { cwd: ROOT })
-    .toString().split(/\r?\n/).filter(Boolean);
+  // -z：中文路径不做八进制转义（红队二轮同款问题）
+  const newFiles = execSync(`git show ${head} --name-only --format= --diff-filter=A -z`, { cwd: ROOT })
+    .toString('utf8').split(String.fromCharCode(0)).filter(Boolean);
 
   const hits = [];
   for (const f of newFiles) if (BANNED.some(re => re.test(f))) hits.push(`敏感文件入库: ${f}`);

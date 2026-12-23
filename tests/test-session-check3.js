@@ -1,7 +1,7 @@
 // load .env (not committed)
 var envFs = require('fs'), envPath = require('path');
 // load-env-cn（口令不入库）
-try { envFs.readFileSync(envPath.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(function (l) { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim(); }); } catch (e) {}
+try { envFs.readFileSync(envPath.join(__dirname, '..', '.env'), 'utf8').split(/\r?\n/).forEach(function (l) { const m = l.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/); if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim(); }); } catch (e) {}
 const PORT = +(process.env.TEST_PORT || 3001);
 // 会话迁移通检（第三批）：审批/未到场/我的预约之外的全部剩余接口
 // 用法：node test-session-check3.js （需先启动服务）
