@@ -100,7 +100,6 @@ createApp({
     // ============ API 调用 ============
     // 会话标识存取（登录发放 token，关键请求携带）
     const getToken = () => localStorage.getItem('session_token') || '';
-    const authHeaders = () => ({ 'Authorization': 'Bearer ' + getToken() });
 
     const api = {
       async login(data) {
@@ -239,6 +238,13 @@ createApp({
         return res.json();
       },
 
+      async logoutAllDevices() {
+        const res = await fetch("/api/logout-all", {
+          method: "POST",
+          headers: { 'Authorization': 'Bearer ' + getToken() }
+        });
+        return res.json();
+      },
       async logout() {
         const res = await fetch('/api/logout', {
           method: 'POST',
@@ -355,6 +361,18 @@ createApp({
     };
 
     // 退出
+    // 下线所有设备（二轮报告）：撤销该账号名下全部会话
+    const logoutAllDevices = async () => {
+      if (!confirm('确认下线该账号的所有设备？当前设备也会同时退出。')) return;
+      try {
+        const result = await api.logoutAllDevices();
+        alert(result.message || '已下线全部设备');
+        await handleLogout();
+      } catch (e) {
+        alert('操作失败：' + (e.message || '网络错误'));
+      }
+    };
+
     const handleLogout = async () => {
       // 服务端登出（实验六）：撤销当前 token，失败不阻断本地清理
       try {

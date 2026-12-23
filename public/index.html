@@ -72,6 +72,7 @@
           <span v-if="currentUser.role === 'guest'" class="guest-badge">游客模式</span>
           <span>{{ currentUser.name }} ({{ currentUser.role === 'admin' ? '管理员' : currentUser.role === 'guest' ? '游客' : '学生' }})</span>
           <button @click="handleLogout" class="btn-small">退出</button>
+          <button v-if="currentUser.role !== 'guest'" @click="logoutAllDevices" class="btn-small" title="撤销该账号名下的全部会话（其他设备将被迫下线）">下线所有设备</button>
 
           <!-- 通知下拉面板 -->
           <div v-if="showNotifications" class="notification-panel">
