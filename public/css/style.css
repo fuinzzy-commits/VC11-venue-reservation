@@ -1391,3 +1391,41 @@ form button:disabled {
 .assistant-card { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
 .assistant-card.full { opacity: .6; }
 .assistant-card-main { display: flex; gap: 12px; align-items: center; font-size: 14px; }
+
+
+/* ============ v1.3：统计/改期/维护/备份/PWA 移动适配 ============ */
+.stats-section { padding: 16px; }
+.stats-section h3 { margin: 0 0 12px; }
+.monthly-bars { margin-top: 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
+.monthly-bars h4 { margin: 0 0 8px; font-size: 14px; color: #334155; }
+.monthly-bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.monthly-label { width: 72px; color: #64748b; }
+.monthly-track { flex: 1; height: 12px; background: #e2e8f0; border-radius: 6px; overflow: hidden; }
+.monthly-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #22c55e); border-radius: 6px; }
+.monthly-count { width: 24px; text-align: right; color: #334155; }
+.export-filter-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: #475569; flex-wrap: wrap; }
+.export-date-input { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.maint-tag { display: inline-block; padding: 1px 6px; border-radius: 8px; background: #fee2e2; color: #991b1b; font-size: 11px; font-weight: 600; }
+.open-tag { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 8px; background: #dcfce7; color: #166534; font-size: 11px; }
+.backup-section { margin-top: 20px; padding: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
+.backup-section h3 { margin: 0 0 6px; font-size: 16px; }
+.backup-table { margin-top: 10px; font-size: 12px; }
+.modal-content select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; background: #fff; }
+
+/* 移动端适配 */
+@media (max-width: 768px) {
+  .main-container { padding: 0 8px; }
+  .header { flex-wrap: wrap; gap: 6px; padding: 8px; }
+  .header .user-info { flex-wrap: wrap; gap: 6px; font-size: 12px; }
+  .stats-cards { grid-template-columns: repeat(2, 1fr); }
+  .time-slots-grid { grid-template-columns: 1fr; }
+  .filter-bar { flex-wrap: wrap; gap: 8px; }
+  .export-buttons { flex-direction: column; }
+  .admin-controls, .tabs { flex-wrap: wrap; }
+  .table-container, .location-settings, .backup-section { overflow-x: auto; }
+  .data-table, .location-table { font-size: 11px; }
+  .calendar-table { font-size: 10px; }
+  .modal-content { width: 94vw; max-width: 94vw; }
+  .notification-panel { position: fixed; right: 8px; left: 8px; top: 60px; width: auto; }
+  input, select, textarea, button { font-size: 16px; } /* 防止 iOS 聚焦自动放大 */
+}

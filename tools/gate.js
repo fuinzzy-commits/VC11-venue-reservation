@@ -124,6 +124,56 @@ try {
   const nUsers = db.prepare('SELECT COUNT(*) n FROM users').get().n;
   console.log(`  ${integ === 'ok' ? '✓' : '✗'} app.db integrity=${integ}，表 ${tables.join('/')}，用户 ${nUsers}`);
   if (integ !== 'ok' || tables.length !== 3) failed++;
+
+  // ---------- ②B 内容级语义校验（红队 F1：只查结构会被手工篡改 status 骗过） ----------
+  const issues = [];
+  const RES_STATUS = new Set(['pending', 'approved', 'rejected', 'cancelled', 'confirmed']);
+  const slotIds = new Set();
+  const slotKeys = new Set();
+  d.timeSlots.forEach(sl => {
+    if (slotIds.has(sl.id)) issues.push(`时间段 id 重复: ${sl.id}`);
+    slotIds.add(sl.id);
+    if (!Number.isFinite(sl.capacity) || sl.capacity <= 0) issues.push(`时间段容量无效: ${sl.id}`);
+    const key = `${sl.venue_id}|${sl.date}|${sl.time_slot}`;
+    if (slotKeys.has(key)) issues.push(`时间段重复: ${key}`);
+    slotKeys.add(key);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(sl.date))) issues.push(`时间段日期格式错误: ${sl.id}`);
+  });
+  const activeSeen = new Set();
+  let orphanRefs = 0;
+  d.reservations.forEach(r => {
+    if (!RES_STATUS.has(r.status)) issues.push(`预约状态非法: ${r.id}=${r.status}`);
+    if (!slotIds.has(r.time_slot_id)) orphanRefs++;
+    if (r.status === 'cancelled' && !r.cancelled_at) issues.push(`已取消预约缺 cancelled_at: ${r.id}`);
+    if (r.status === 'rejected' && !r.reject_reason && !r.rejected_at) issues.push(`已驳回预约缺驳回信息: ${r.id}`);
+    if (r.status === 'approved' && !r.approved_at) issues.push(`已通过预约缺 approved_at: ${r.id}`);
+    if (r.checked_in_at && !['approved', 'confirmed'].includes(r.status)) issues.push(`已入场但状态非通过: ${r.id}=${r.status}`);
+    if (r.checked_in_at && r.checked_out_at && new Date(r.checked_out_at) < new Date(r.checked_in_at)) issues.push(`离场早于入场: ${r.id}`);
+    if (['pending', 'approved', 'confirmed'].includes(r.status)) {
+      const k = `${r.user_id}|${r.time_slot_id}`;
+      if (activeSeen.has(k)) issues.push(`同一用户同时间段重复有效预约: ${k}`);
+      activeSeen.add(k);
+    }
+  });
+  (Array.isArray(d.waitlist) ? d.waitlist : []).forEach(w => {
+    if (!['waiting', 'promoted', 'cancelled', 'expired'].includes(w.status)) issues.push(`候补状态非法: ${w.id}=${w.status}`);
+    if (w.status === 'waiting' && !slotIds.has(w.time_slot_id)) issues.push(`候补引用缺失时段: ${w.id}`);
+  });
+  (Array.isArray(d.notifications) ? d.notifications : []).forEach(n => {
+    if (!n.id || !n.type || !n.created_at) issues.push(`通知字段缺失: ${JSON.stringify(n).slice(0, 40)}`);
+  });
+  const badRoles = db.prepare("SELECT COUNT(*) n FROM users WHERE role NOT IN ('admin','student')").get().n;
+  const badCredit = db.prepare('SELECT COUNT(*) n FROM users WHERE credit IS NOT NULL AND (credit < 0 OR credit > 10)').get().n;
+  if (badRoles) issues.push(`SQLite 存在非法角色用户 ${badRoles} 条`);
+  if (badCredit) issues.push(`SQLite 信誉分越界 ${badCredit} 条`);
+  if (orphanRefs) console.log(`  ⚠ 历史预约引用缺失时段 ${orphanRefs} 条（旧演示数据，仅提示不计失败）`);
+  if (issues.length) {
+    failed++;
+    issues.slice(0, 8).forEach(i => console.log(`  ✗ ${i}`));
+    if (issues.length > 8) console.log(`  … 另有 ${issues.length - 8} 处语义问题`);
+  } else {
+    console.log('  ✓ 内容级语义校验通过（预约状态/时间序/重复占用/候补/通知/用户角色与信誉分）');
+  }
   db.close();
 } catch (e) {
   failed++;

@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>体育馆预约系统 - VC11</title>
+  <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
@@ -66,7 +70,7 @@
           <span v-if="currentUser.role === 'student'"
                 class="credit-badge"
                 :class="{ low: studentCredit < creditLine }"
-                title="信誉分满分 10 分，核实未到场扣 2 分，每月自动重置；低于 6 分预约将被自动驳回">
+                title="信誉分满分 10 分，核实未到场扣 2 分，每月自动重置；8 分及以上自动通过，6~8 分转管理员人工审批，低于 6 分自动驳回">
             信誉分 {{ studentCredit }}/{{ creditMax }}
           </span>
           <span v-if="currentUser.role === 'guest'" class="guest-badge">游客模式</span>
@@ -157,7 +161,17 @@
         <!-- 报表导出 -->
         <div class="export-section">
           <h3>📊 报表导出</h3>
+          <div class="export-filter-row">
+            <label>按日期导出预约明细：</label>
+            <input type="date" v-model="exportDate" class="export-date-input">
+            <button v-if="exportDate" @click="exportDate = ''" class="btn-small">清除筛选</button>
+          </div>
           <div class="export-buttons">
+            <button @click="exportRoster" class="btn-export">
+              <span class="export-icon">🎓</span>
+              <span class="export-label">导出入学名单</span>
+              <span class="export-sub">CSV · 学号列表</span>
+            </button>
             <button @click="exportReservations" class="btn-export">
               <span class="export-icon">📥</span>
               <span class="export-label">导出预约明细</span>
@@ -272,6 +286,7 @@
                 <th>场地</th>
                 <th>坐标（经度,纬度）</th>
                 <th>核验半径（米）</th>
+                <th>开放状态</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -281,12 +296,39 @@
                 <td><input type="text" v-model="s.coords" placeholder="如 114.345678,22.712345（可直接粘贴百度拾取结果）" class="coords-input"></td>
                 <td><input type="number" min="20" max="5000" v-model.number="s.checkin_radius"></td>
                 <td>
+                  <span v-if="s.maintenance" class="maint-tag">维护中{{ s.maintenance_note ? '：' + s.maintenance_note : '' }}</span>
+                  <span v-else class="open-tag">开放</span>
+                  <button @click="toggleMaintenance(s)" class="btn-small" :class="s.maintenance ? 'btn-success' : 'btn-warning'">{{ s.maintenance ? '恢复开放' : '设为维护' }}</button>
+                </td>
+                <td>
                   <button @click="saveVenueLocation(s)" class="btn-primary btn-small">保存</button>
                   <button @click="openBaiduPicker(s)" class="btn-map btn-small">百度拾取坐标</button>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <!-- 数据备份与恢复 -->
+        <div class="backup-section">
+          <h3>💾 数据备份与恢复 <span class="roster-count">data.json 可在线恢复 · app.db 需停机手动替换</span></h3>
+          <p class="roster-hint">备份由门禁全绿后自动生成（每类保留 5 份，位于 backups/）。恢复 data.json 前会自动留一份 pre-restore 快照，可再次回退。</p>
+          <button @click="loadBackups" class="btn-secondary btn-small">刷新备份列表</button>
+          <table class="data-table backup-table" v-if="backupList.length">
+            <thead><tr><th>备份文件</th><th>类型</th><th>大小</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="b in backupList" :key="b.name">
+                <td>{{ b.name }}</td>
+                <td>{{ b.type === 'data' ? 'data.json' : 'app.db' }}</td>
+                <td>{{ (b.size / 1024).toFixed(0) }} KB</td>
+                <td>
+                  <button v-if="b.restorable" @click="restoreBackup(b)" class="btn-warning btn-small">恢复此备份</button>
+                  <span v-else class="text-muted">需停服手动恢复</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="text-muted">暂无备份，点击「刷新备份列表」查看</p>
         </div>
       </div>
 
@@ -298,7 +340,7 @@
             <span v-if="studentCredit < creditLine" class="credit-warn">低于 {{ creditLine }} 分，预约将被自动驳回</span>
           </div>
           <div class="credit-rule">
-            规则：核实未到场一次扣 {{ creditPenalty }} 分；{{ creditLine }} 分及以上自动通过，低于 {{ creditLine }} 分自动驳回；每月自动重置为满分
+            规则：核实未到场一次扣 {{ creditPenalty }} 分；8 分及以上自动通过，{{ creditLine }}~8 分转管理员人工审批，低于 {{ creditLine }} 分自动驳回；每月自动重置为满分
             <span class="credit-rule-extra">｜ 开场前 {{ cancelDeadline }} 分钟内不可取消预约（管理员除外）</span>
           </div>
         </div>
@@ -306,6 +348,7 @@
         <div class="tabs">
           <button :class="{ active: studentTab === 'reserve' }" @click="switchStudentTab('reserve')">预约场地</button>
           <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'my' }" @click="switchStudentTab('my')">我的预约</button>
+          <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'stats' }" @click="switchStudentTab('stats')">📈 我的统计</button>
           <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'assistant' }" @click="switchStudentTab('assistant')">🤖 助手预约</button>
         </div>
 
@@ -348,7 +391,7 @@
                       :title="calendarCell(row, t) ? (calendarCell(row, t).available > 0 ? '点击预约' : '已约满，可在列表中加入候补') : '无此时段'"
                       @click="calendarCellClick(calendarCell(row, t))">
                     <template v-if="calendarCell(row, t)">
-                      <span class="cal-avail">{{ calendarCell(row, t).available > 0 ? calendarCell(row, t).available + ' 余' : '满' }}</span>
+                      <span class="cal-avail">{{ calendarCell(row, t).maintenance ? '维护' : (calendarCell(row, t).available > 0 ? calendarCell(row, t).available + ' 余' : '满') }}</span>
                       <span v-if="calendarCell(row, t).waitlist_count > 0" class="cal-wait">候{{ calendarCell(row, t).waitlist_count }}</span>
                     </template>
                   </td>
@@ -362,7 +405,7 @@
           <div v-if="!showCalendar" class="time-slots-grid">
             <div v-for="slot in availableSlots" :key="slot.id" class="time-slot-card" :class="{ disabled: slot.available <= 0 }">
               <div class="slot-header">
-                <span class="venue-name">{{ slot.venue_name }}</span>
+                <span class="venue-name">{{ slot.venue_name }} <span v-if="slot.maintenance" class="maint-tag">维护中</span></span>
                 <span class="availability" :class="{ full: slot.available <= 0 }">
                   剩余 {{ slot.available }}/{{ slot.capacity }}
                   <span v-if="slot.waitlist_count > 0" class="waitlist-badge">候补 {{ slot.waitlist_count }}</span>
@@ -373,7 +416,8 @@
                 <div class="slot-time">{{ slot.time_slot }}</div>
               </div>
               <div class="slot-footer">
-                <button v-if="slot.available > 0 && currentUser.role !== 'guest'" @click="openReserveModal(slot)" class="btn-book">预约</button>
+                <span v-if="slot.maintenance" class="text-disabled">场地维护中{{ slot.maintenance_note ? '：' + slot.maintenance_note : '' }}</span>
+                <button v-else-if="slot.available > 0 && currentUser.role !== 'guest'" @click="openReserveModal(slot)" class="btn-book">预约</button>
                 <span v-else-if="slot.available > 0 && currentUser.role === 'guest'" class="text-disabled">登录后可预约</span>
                 <template v-else-if="currentUser.role === 'student'">
                   <span v-if="waitlistedSlotIds.includes(slot.id)" class="text-disabled">已在候补队列</span>
@@ -387,6 +431,31 @@
           <div v-if="!showCalendar && availableSlots.length === 0" class="empty-state">
             暂无可用时间段，请选择其他日期或场地
           </div>
+        </div>
+
+        <!-- 我的统计页面 -->
+        <div v-if="studentTab === 'stats'" class="stats-section">
+          <h3>📈 我的统计</h3>
+          <div v-if="myStats" class="stats-cards">
+            <div class="stat-card"><div class="stat-value">{{ myStats.credit }} / {{ myStats.credit_max }}</div><div class="stat-label">当前信誉分</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.total }}</div><div class="stat-label">累计预约</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.approved }}</div><div class="stat-label">已通过</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.completed }}</div><div class="stat-label">完成入离场</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.no_show }}</div><div class="stat-label">未到场</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.overtime }}</div><div class="stat-label">超时使用</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.cancelled }}</div><div class="stat-label">已取消</div></div>
+            <div class="stat-card"><div class="stat-value">{{ myStats.rejected }}</div><div class="stat-label">已驳回</div></div>
+          </div>
+          <div v-if="myStats && myStats.monthly && myStats.monthly.length" class="monthly-bars">
+            <h4>近 6 个月预约次数</h4>
+            <div class="monthly-bar-row" v-for="m in myStats.monthly" :key="m.month">
+              <span class="monthly-label">{{ m.month }}</span>
+              <div class="monthly-track"><div class="monthly-fill" :style="{ width: Math.min(100, m.count * 10) + '%' }"></div></div>
+              <span class="monthly-count">{{ m.count }}</span>
+            </div>
+          </div>
+          <p v-else class="assistant-hint">暂无历史预约记录</p>
+          <div v-if="myStats && myStats.credit < myStats.credit_line" class="credit-alert">⚠️ 当前信誉分低于 {{ myStats.credit_line }} 分，预约将被自动驳回，按时到场可恢复。</div>
         </div>
 
         <!-- 助手预约页面 -->
@@ -457,6 +526,7 @@
                 <button v-if="!r.checked_in_at" @click="checkIn(r.id)" class="btn-primary">入场核验</button>
                 <button v-else-if="!r.checked_out_at" @click="checkOut(r.id)" class="btn-success">离场核验</button>
                 <span v-else class="checkout-complete">✅ 核验完成</span>
+                <button @click="openRescheduleModal(r)" class="btn-secondary">改期</button>
                 <button @click="cancelMyReservation(r.id)" class="btn-danger" :title="'开场前 ' + cancelDeadline + ' 分钟内不可取消'">取消预约</button>
               </div>
             </div>
@@ -482,6 +552,41 @@
         <div class="modal-footer">
           <button @click="confirmReserve" class="btn-primary">提交申请</button>
           <button @click="closeModal" class="btn-secondary">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 改期弹窗 -->
+    <div v-if="showReschedule" class="modal-overlay" @click.self="showReschedule = false">
+      <div class="modal-content" @click.stop>
+        <h3>预约改期</h3>
+        <div class="modal-body">
+          <p v-if="rescheduleTarget"><strong>原预约：</strong>{{ rescheduleTarget.venue_name }}　{{ rescheduleTarget.date }} {{ rescheduleTarget.time_slot }}</p>
+          <div class="form-group">
+            <label>目标日期：</label>
+            <input type="date" v-model="rescheduleForm.date" @change="loadRescheduleSlots">
+          </div>
+          <div class="form-group">
+            <label>目标场地：</label>
+            <select v-model="rescheduleForm.venue_id" @change="loadRescheduleSlots">
+              <option value="">全部场地</option>
+              <option v-for="v in venues" :key="v.id" :value="v.id">{{ v.name }}</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>目标时段：</label>
+            <select v-model="rescheduleForm.time_slot">
+              <option value="">请选择</option>
+              <option v-for="sl in rescheduleSlots" :key="sl.id" :value="sl.time_slot" :disabled="sl.available <= 0 || sl.maintenance">
+                {{ sl.venue_name }}　{{ sl.time_slot }}（{{ sl.maintenance ? '维护中' : (sl.available > 0 ? '剩余 ' + sl.available : '已满') }}）
+              </option>
+            </select>
+          </div>
+          <p class="assistant-hint">改期会原子释放原时段名额（原时段的候补将自动递补）；开场前 {{ cancelDeadline }} 分钟内不可改期。</p>
+        </div>
+        <div class="modal-footer">
+          <button @click="confirmReschedule" class="btn-primary" :disabled="rescheduleLoading">{{ rescheduleLoading ? '加载中...' : '确认改期' }}</button>
+          <button @click="showReschedule = false" class="btn-secondary">取消</button>
         </div>
       </div>
     </div>

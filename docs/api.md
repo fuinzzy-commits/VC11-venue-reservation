@@ -135,3 +135,38 @@ Authorization: Bearer <token>
 响应：`{ "success": true, "parsed": { raw, venue_id, venue_name, date, time_slot, candidates:[{ id, venue_id, venue_name, date, time_slot, capacity, available, waitlist_count }], reply }, "reply": "..." }`
 
 说明：本地规则解析（场地关键词 / 今天明天后天、周几、M月D日 / 上下午与点分），不直接下单；前端将候选时段交用户确认后再调用 `POST /api/reservations`。`.
+
+
+## 三档审批（v1.3）
+
+`POST /api/reservations` 按信誉分三档处理：`>=8` 自动通过（`status: approved`）；`6 <= credit < 8` 转管理员人工审批（`status: pending`，响应含 `pending_review: true`，通知类型 `pending_approval`）；`<6` 自动驳回（`status: rejected`）。响应新增 `status` 与 `pending_review` 字段。
+
+## 预约改期（v1.3）
+
+`POST /api/reservations/:id/reschedule`（本人或管理员）
+
+请求：`{ "venue_id": 3, "date": "YYYY-MM-DD", "time_slot": "HH:MM-HH:MM" }`
+
+失败：401 未登录 / 403 非本人 / 404 预约不存在 / 400（状态已结束、已入场、距开场不足 60 分钟（学生）、目标时段不存在、与当前相同、已结束、场地维护中、已约满、与其他预约冲突）。
+
+成功：`{ success: true, reservation, promoted, message: "改期成功" }`；原时段释放后触发候补自动递补。
+
+## 场地维护状态（v1.3）
+
+`PUT /api/venues/:id/status`（管理员）：`{ "maintenance": true|false, "note": "设备检修" }`。
+维护中：`GET /api/time-slots` 对应时段 `maintenance:true`、`available:0`；`POST /api/reservations` 与候补加入返回 `400 该场地维护中，暂不可预约（说明）`。
+
+## 个人中心统计（v1.3）
+
+`GET /api/my/statistics`（会话）：`{ success:true, statistics:{ credit, credit_max, credit_line, total, approved, completed, no_show, overtime, cancelled, rejected, monthly:[{month,count}] } }`。
+
+## 导出与备份（v1.3）
+
+- `GET /api/admin/export/reservations?date=&venue_id=&status=`：支持日期/场地/状态筛选。
+- `GET /api/admin/students/export`：导出入学名单 CSV。
+- `GET /api/admin/backups`：列出 backups/ 中 data.json / app.db 备份。
+- `POST /api/admin/backups/restore`：`{ "file": "data.json.YYYY-MM-DDTHH-MM-SS" }` 仅允许在线恢复 data.json（恢复前自动保存 pre-restore 快照）；app.db 备份需停机手动替换。
+
+## 通知长轮询（v1.3）
+
+`GET /api/notifications/poll?since=<ISO 时间>`（Authorization 头）：首次不带 since 立即返回 `{ changed:true, server_time }`；带 since 时最多挂起 20 秒，期间出现新通知（> since）立刻返回 `changed:true`，超时返回 `changed:false`。前端据此替代 15 秒定时轮询。

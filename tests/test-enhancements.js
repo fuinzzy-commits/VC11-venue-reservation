@@ -26,6 +26,20 @@ function api(method, urlPath, body, token) {
   });
 }
 
+function apiText(urlPath, token) {
+  return new Promise((resolve, reject) => {
+    const headers = {};
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    const req = http.request({ host: 'localhost', port: PORT, path: urlPath, method: 'GET', headers }, r => {
+      let buf = '';
+      r.on('data', c => (buf += c));
+      r.on('end', () => resolve({ status: r.statusCode, text: buf }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 let pass = 0, fail = 0;
 const check = (id, ok, desc, extra) => {
   console.log(`  ${ok ? '✓' : '✗'} 功能${id} ${desc}${extra ? '　' + extra : ''}`);
@@ -131,6 +145,86 @@ const hhmm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
   check(17, res.status === 200 && parsed.venue_name === '羽毛球馆' && parsed.date === tmStr && hasSlot,
     '解析「明天晚上7点羽毛球」→ 羽毛球馆/明天/19:00 候选', `venue=${parsed.venue_name} date=${parsed.date} cand=${(parsed.candidates || []).length}`);
   check(18, typeof res.json.reply === 'string' && res.json.reply.length > 0, '助手返回自然语言回复');
+
+  // ===== v1.3 新增：三档审批 / 改期 / 场地维护 / 个人统计 / 导出筛选 / 备份 / 长轮询 =====
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path.join(__dirname, '..', 'app.db'));
+  const p2s = n => String(n).padStart(2, '0');
+  const d3 = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  const idE = Date.now() + 0.511, idF = Date.now() + 0.622, idG = Date.now() + 0.733;
+  const tE = `15:${mm}-16:${mm}`, tF = `17:${mm}-18:${mm}`, tG = `18:${mm}-19:${mm}`;
+  d3.timeSlots = d3.timeSlots.filter(s => ![idE, idF, idG].includes(s.id));
+  d3.timeSlots.push(
+    { id: idE, venue_id: 2, date, time_slot: tE, capacity: 4, price: 30 },
+    { id: idF, venue_id: 3, date, time_slot: tF, capacity: 4, price: 30 },
+    { id: idG, venue_id: 5, date, time_slot: tG, capacity: 4, price: 20 }
+  );
+  fs.writeFileSync(DATA_FILE, JSON.stringify(d3, null, 2));
+
+  // 19-21. 信誉分 7 分 → 人工审批 → 管理员通过 → 改期
+  let creditPatched = false;
+  try {
+    const month = `${new Date().getFullYear()}-${p2s(new Date().getMonth() + 1)}`;
+    db.prepare("UPDATE users SET credit = 7, credit_month = ? WHERE username = 'student3'").run(month);
+    creditPatched = true;
+    const s3 = (await api('POST', '/api/login', { username: 'student3', password: '123456' })).json.token;
+    res = await api('POST', '/api/reservations', { venue_id: 2, date, time_slot: tE }, s3);
+    check(19, res.status === 200 && res.json.pending_review === true && res.json.reservation && res.json.reservation.status === 'pending',
+      '信誉分 7 分预约 → 进入人工审批（pending）', res.json.error || res.json.message || '');
+    const pendingId = res.json.reservation ? res.json.reservation.id : null;
+    if (pendingId) {
+      res = await api('POST', `/api/admin/reservations/${pendingId}/approve`, {}, admin);
+      check(20, res.status === 200 && res.json.success === true, '管理员通过人工审批预约 → 200', res.json.error || '');
+      res = await api('POST', `/api/reservations/${pendingId}/reschedule`, { venue_id: 3, date, time_slot: tF }, s3);
+      check(21, res.status === 200 && res.json.success === true && res.json.reservation && res.json.reservation.time_slot_id === idF,
+        '预约改期 → 目标时段生效', res.json.error || '');
+    } else {
+      check(20, false, '管理员通过人工审批预约（前置失败）');
+      check(21, false, '预约改期（前置失败）');
+    }
+  } finally {
+    if (creditPatched) db.prepare("UPDATE users SET credit = 10 WHERE username = 'student3'").run();
+  }
+
+  // 22-24. 场地维护状态
+  res = await api('PUT', '/api/venues/5/status', { maintenance: true, note: '设备检修' }, admin);
+  check(22, res.status === 200 && res.json.venue && res.json.venue.maintenance === true, '管理员设置场地维护 → 200', res.json.error || '');
+  const s3b = (await api('POST', '/api/login', { username: 'student3', password: '123456' })).json.token;
+  res = await api('POST', '/api/reservations', { venue_id: 5, date, time_slot: tG }, s3b);
+  check(23, res.status === 400 && /维护中/.test(res.json.error || ''), '维护中场地预约 → 400 拦截', res.json.error || '');
+  res = await api('PUT', '/api/venues/5/status', { maintenance: false, note: '' }, admin);
+  check(24, res.status === 200 && res.json.venue && res.json.venue.maintenance === false, '管理员恢复开放 → 200', res.json.error || '');
+
+  // 25. 个人统计
+  res = await api('GET', '/api/my/statistics', null, s1);
+  const st = res.json.statistics || {};
+  check(25, res.status === 200 && typeof st.total === 'number' && Array.isArray(st.monthly) && typeof st.credit === 'number',
+    'GET /api/my/statistics 返回个人统计与月度分布', `total=${st.total} months=${(st.monthly || []).length}`);
+
+  // 26-28. 导出筛选 / 名单导出
+  let raw = await apiText('/api/admin/export/reservations?date=2099-01-01', admin);
+  check(26, raw.status === 200 && raw.text.includes('预约ID') && raw.text.trim().split(/\r?\n/).length === 1,
+    '按日期导出预约明细（空日期仅表头）', `状态 ${raw.status} 行数 ${raw.text.trim().split(/\r?\n/).length}`);
+  raw = await apiText('/api/admin/students/export', admin);
+  check(27, raw.status === 200 && raw.text.includes('学号') && raw.text.trim().split(/\r?\n/).length > 1, '导出入学名单 CSV', `状态 ${raw.status}`);
+  res = await api('GET', '/api/admin/students/export', null, s1);
+  check(28, res.status === 403, '学生导出名单 → 403', `实际 ${res.status}`);
+
+  // 29-31. 备份列表与校验
+  res = await api('GET', '/api/admin/backups', null, admin);
+  check(29, res.status === 200 && Array.isArray(res.json.backups), '管理员查看备份列表', `共 ${(res.json.backups || []).length} 份`);
+  res = await api('GET', '/api/admin/backups', null, s1);
+  check(30, res.status === 403, '学生查看备份列表 → 403', `实际 ${res.status}`);
+  res = await api('POST', '/api/admin/backups/restore', { file: '../server.js' }, admin);
+  check(31, res.status === 400, '非法备份文件名 → 400 拒绝', res.json.error || '');
+
+  // 32-33. 通知长轮询
+  res = await api('GET', '/api/notifications/poll', null);
+  check(32, res.status === 401, '无 token 长轮询 → 401', `实际 ${res.status}`);
+  res = await api('GET', '/api/notifications/poll?since=1970-01-01T00:00:00.000Z', null, s1);
+  check(33, res.status === 200 && res.json.changed === true, 'since=1970 长轮询立即返回 changed=true', `状态 ${res.status}`);
+
+  db.close();
 
   // 恢复原始数据文件，避免测试残留
   fs.writeFileSync(DATA_FILE, originalRaw);

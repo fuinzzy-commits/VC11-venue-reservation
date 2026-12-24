@@ -3,6 +3,9 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const notifyEvents = new EventEmitter();
+notifyEvents.setMaxListeners(500);
 
 // 加载 .env 环境变量（不覆盖已存在的）
 try {
@@ -243,6 +246,14 @@ function loadData() {
     } else {
       data = JSON.parse(JSON.stringify(defaultData));
     }
+    // 场地维护状态/候补字段兼容旧数据
+    if (Array.isArray(data.venues)) {
+      data.venues.forEach(v => {
+        if (v.maintenance === undefined) v.maintenance = false;
+        if (v.maintenance_note === undefined) v.maintenance_note = '';
+      });
+    }
+    if (!Array.isArray(data.waitlist)) data.waitlist = [];
     // 用户来自 SQLite（data.json 不再存 users）
     data.users = allUsers();
     return data;
@@ -272,7 +283,8 @@ const NOTIFY = {
   CHECKOUT: 'checkout',               // 离场核验
   OVERTIME_PENALTY: 'overtime_penalty', // 超时扣分
   WAITLIST_JOINED: 'waitlist_joined',   // 已加入候补队列
-  WAITLIST_PROMOTED: 'waitlist_promoted' // 候补自动递补成功
+  WAITLIST_PROMOTED: 'waitlist_promoted', // 候补自动递补成功
+  RESCHEDULED: 'reservation_rescheduled' // 预约改期
 };
 
 // 生成通知（userId 传 null 表示广播给所有用户）
@@ -287,6 +299,7 @@ function createNotification(data, userId, type, title, content) {
     created_at: new Date().toISOString()
   };
   data.notifications.push(notification);
+  try { notifyEvents.emit('new', userId); } catch (e) { /* 长轮询通知失败忽略 */ }
   return notification;
 }
 
@@ -363,6 +376,7 @@ const CREDIT_AUTO_APPROVE_LINE = 6;    // 低于该分数自动驳回，否则�
 const CREDIT_NO_SHOW_PENALTY = 2;      // 一次未到场扣分
 const CREDIT_OVERTIME_PENALTY = 1;     // 一次超时使用扣分
 const MAX_ACCOUNTS_PER_STUDENT_ID = 2; // 同一学号最多注册账号数
+const CREDIT_MANUAL_REVIEW_LINE = 8;   // 8 分及以上自动通过；6~8 分转人工审批；低于 6 分自动驳回
 const CANCEL_DEADLINE_MINUTES = 60;    // 开场前 1 小时内不可取消预约（管理员代操作除外）
 
 // 解析时段的开始/结束时刻（按本地时区，与核验/提醒的时间判定一致）
@@ -806,6 +820,30 @@ app.put('/api/venues/:id/location', (req, res) => {
   }
 });
 
+// 管理员：设置场地维护状态（维护中该场地所有时段不可预约/不可候补，并公告说明）
+app.put('/api/venues/:id/status', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    if (sessionUser.role !== 'admin') return res.status(403).json({ error: '仅管理员可配置场地状态' });
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const venue = data.venues.find(v => v.id === id);
+    if (!venue) return res.status(404).json({ error: '场地不存在' });
+    const { maintenance, note } = req.body || {};
+    venue.maintenance = maintenance === true;
+    venue.maintenance_note = String(note || '').slice(0, 100);
+    saveData(data);
+    res.json({
+      success: true,
+      venue,
+      message: venue.maintenance ? `「${venue.name}」已设为维护中` : `「${venue.name}」已恢复开放`
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // 获取可预约的时间段
 app.get('/api/time-slots', (req, res) => {
   try {
@@ -847,9 +885,11 @@ app.get('/api/time-slots', (req, res) => {
         ...slot,
         venue_name: venue ? venue.name : '未知场地',
         capacity: slot.capacity,
-        available: slot.capacity - bookedCount,
+        available: venue && venue.maintenance === true ? 0 : slot.capacity - bookedCount,
         pending_count: pendingCount,
-        waitlist_count: waitlistCount
+        waitlist_count: waitlistCount,
+        maintenance: !!(venue && venue.maintenance === true),
+        maintenance_note: venue ? (venue.maintenance_note || '') : ''
       };
     });
 
@@ -909,6 +949,45 @@ app.get('/api/reservations/my', (req, res) => {
   }
 });
 
+// 学生：个人中心统计（累计/到场/爽约/超时/取消 + 近 6 个月按月预约数）
+app.get('/api/my/statistics', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    if (ensureMonthlyCreditReset(data)) saveData(data);
+    const user = data.users.find(u => u.id === sessionUser.id);
+    const mine = data.reservations.filter(r => r.user_id === sessionUser.id);
+    const isApproved = r => r.status === 'approved' || r.status === 'confirmed';
+    const monthlyMap = {};
+    mine.forEach(r => {
+      const slot = data.timeSlots.find(t => t.id === r.time_slot_id);
+      const month = (slot && slot.date ? slot.date : String(r.created_at || '')).slice(0, 7);
+      if (!month) return;
+      monthlyMap[month] = (monthlyMap[month] || 0) + 1;
+    });
+    const monthly = Object.keys(monthlyMap).sort().slice(-6).map(m => ({ month: m, count: monthlyMap[m] }));
+    res.json({
+      success: true,
+      statistics: {
+        credit: user && typeof user.credit === 'number' ? user.credit : CREDIT_MAX,
+        credit_max: CREDIT_MAX,
+        credit_line: CREDIT_AUTO_APPROVE_LINE,
+        total: mine.length,
+        approved: mine.filter(isApproved).length,
+        completed: mine.filter(r => r.checked_in_at && r.checked_out_at).length,
+        no_show: mine.filter(r => r.no_show).length,
+        overtime: mine.filter(r => r.overtime_penalty).length,
+        cancelled: mine.filter(r => r.status === 'cancelled').length,
+        rejected: mine.filter(r => r.status === 'rejected').length,
+        monthly
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // 学生：创建预约（会话校验：身份以 token 为准，不信任请求体 user_id）
 app.post('/api/reservations', (req, res) => {
   try {
@@ -933,6 +1012,12 @@ app.post('/api/reservations', (req, res) => {
 
     if (!timeSlot) {
       return res.status(400).json({ error: '该时间段不存在' });
+    }
+
+    // 场地维护中不可预约
+    const venueOfSlot = data.venues.find(v => v.id === venue_id);
+    if (venueOfSlot && venueOfSlot.maintenance === true) {
+      return res.status(400).json({ error: `该场地维护中，暂不可预约${venueOfSlot.maintenance_note ? '（' + venueOfSlot.maintenance_note + '）' : ''}` });
     }
 
     // 已结束的时间段不可预约
@@ -986,8 +1071,9 @@ app.post('/api/reservations', (req, res) => {
     }
     const credit = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
 
-    // 信誉分自动审批：低于 6 分自动驳回，否则自动通过
-    const autoApproved = credit >= CREDIT_AUTO_APPROVE_LINE;
+    // 信誉分三档审批（功能完善）：>=8 自动通过；6~8 分转管理员人工审批；<6 自动驳回
+    const autoApproved = credit >= CREDIT_MANUAL_REVIEW_LINE;
+    const needManualReview = credit >= CREDIT_AUTO_APPROVE_LINE && credit < CREDIT_MANUAL_REVIEW_LINE;
     const nowIso = new Date().toISOString();
 
     const newReservation = {
@@ -995,8 +1081,8 @@ app.post('/api/reservations', (req, res) => {
       user_id,
       venue_id,
       time_slot_id: timeSlot.id,
-      status: autoApproved ? 'approved' : 'rejected',
-      auto_decided: true,
+      status: autoApproved ? 'approved' : (needManualReview ? 'pending' : 'rejected'),
+      auto_decided: !needManualReview,
       credit_at_decision: credit,
       remark: remark || '',
       created_at: nowIso,
@@ -1005,10 +1091,12 @@ app.post('/api/reservations', (req, res) => {
       overtime_penalty: false,  // 是否超时扣分
       ...(autoApproved
         ? { approved_at: nowIso }
-        : {
-            rejected_at: nowIso,
-            reject_reason: `信誉分不足（当前 ${credit} 分，低于 ${CREDIT_AUTO_APPROVE_LINE} 分），系统自动驳回`
-          })
+        : needManualReview
+          ? { pending_reason: `信誉分 ${credit} 分处于人工审批区间（${CREDIT_AUTO_APPROVE_LINE}~${CREDIT_MANUAL_REVIEW_LINE} 分），待管理员审批` }
+          : {
+              rejected_at: nowIso,
+              reject_reason: `信誉分不足（当前 ${credit} 分，低于 ${CREDIT_AUTO_APPROVE_LINE} 分），系统自动驳回`
+            })
     };
 
     data.reservations.push(newReservation);
@@ -1023,6 +1111,14 @@ app.post('/api/reservations', (req, res) => {
         NOTIFY.APPROVED,
         '预约已通过',
         `您在「${venueName}」${date} ${time_slot} 的预约已自动通过（信誉分 ${credit} 分）。请准时到场。`
+      );
+    } else if (needManualReview) {
+      createNotification(
+        data,
+        user_id,
+        NOTIFY.PENDING_APPROVAL,
+        '预约已提交，待管理员审批',
+        `您在「${venueName}」${date} ${time_slot} 的预约已提交：信誉分 ${credit} 分处于人工审批区间（${CREDIT_AUTO_APPROVE_LINE}~${CREDIT_MANUAL_REVIEW_LINE} 分），请等待管理员审批。`
       );
     } else {
       createNotification(
@@ -1039,9 +1135,11 @@ app.post('/api/reservations', (req, res) => {
     res.json({
       success: true,
       auto_approved: autoApproved,
+      pending_review: needManualReview,
+      status: newReservation.status,
       credit,
       reservation: newReservation,
-      message: autoApproved ? '预约已自动通过' : '信誉分不足，预约申请已自动驳回'
+      message: autoApproved ? '预约已自动通过' : needManualReview ? '预约已提交，等待管理员审批' : '信誉分不足，预约申请已自动驳回'
     });
   } catch (error) {
     console.error('[创建预约] 异常:', error);
@@ -1137,6 +1235,10 @@ app.post('/api/time-slots/:id/waitlist', (req, res) => {
     const slot = data.timeSlots.find(t => t.id === slotId);
     if (!slot) return res.status(404).json({ error: '时间段不存在' });
     if (slotEndTime(slot) <= new Date()) return res.status(400).json({ error: '该时间段已结束，无法候补' });
+    const venueOfWait = data.venues.find(v => v.id === slot.venue_id);
+    if (venueOfWait && venueOfWait.maintenance === true) {
+      return res.status(400).json({ error: `该场地维护中，暂不可候补${venueOfWait.maintenance_note ? '（' + venueOfWait.maintenance_note + '）' : ''}` });
+    }
     if (slotBookedCount(data, slot.id) < slot.capacity) {
       return res.status(400).json({ error: '该时间段尚有名额，请直接预约' });
     }
@@ -1413,6 +1515,83 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
 
     res.json({ success: true, promoted: promoted ? { user_id: promoted.user_id, waitlist_id: promoted.id } : null });
   } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生/管理员：预约改期（原子换到目标时段，原时段名额释放并触发候补递补）
+app.post('/api/reservations/:id/reschedule', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const idx = data.reservations.findIndex(r => r.id === id);
+    if (idx === -1) return res.status(404).json({ error: '预约不存在' });
+    const reservation = data.reservations[idx];
+    const isAdminOperator = sessionUser.role === 'admin' && reservation.user_id !== sessionUser.id;
+    if (!isAdminOperator && reservation.user_id !== sessionUser.id) {
+      return res.status(403).json({ error: '无权限改期此预约' });
+    }
+    if (!['pending', 'approved', 'confirmed'].includes(reservation.status)) {
+      return res.status(400).json({ error: '该预约已结束，无法改期' });
+    }
+    if (reservation.checked_in_at) {
+      return res.status(400).json({ error: '该预约已核验入场，无法改期' });
+    }
+    const oldSlot = data.timeSlots.find(t => t.id === reservation.time_slot_id);
+    if (!isAdminOperator && oldSlot) {
+      const minsToOld = (slotStartTime(oldSlot) - Date.now()) / 60000;
+      if (minsToOld < CANCEL_DEADLINE_MINUTES) {
+        return res.status(400).json({ error: `距开场不足 ${CANCEL_DEADLINE_MINUTES} 分钟，无法改期` });
+      }
+    }
+    const { venue_id, date, time_slot } = req.body || {};
+    const target = data.timeSlots.find(t => t.venue_id == venue_id && t.date === date && t.time_slot === time_slot);
+    if (!target) return res.status(400).json({ error: '目标时间段不存在' });
+    if (target.id === reservation.time_slot_id) {
+      return res.status(400).json({ error: '改期目标与原预约相同' });
+    }
+    if (slotEndTime(target) <= new Date()) {
+      return res.status(400).json({ error: '该时间段已结束，无法改期' });
+    }
+    const targetVenue = data.venues.find(v => v.id === target.venue_id);
+    if (targetVenue && targetVenue.maintenance === true) {
+      return res.status(400).json({ error: `该场地维护中，暂不可改期${targetVenue.maintenance_note ? '（' + targetVenue.maintenance_note + '）' : ''}` });
+    }
+    if (slotBookedCount(data, target.id) >= target.capacity) {
+      return res.status(400).json({ error: '目标时间段已约满' });
+    }
+    // 与本人其他有效预约冲突检查（排除当前预约自身）
+    const conflict = data.reservations.find(r => {
+      if (r.id === reservation.id) return false;
+      if (r.user_id !== reservation.user_id || !['pending', 'approved', 'confirmed'].includes(r.status)) return false;
+      const s = data.timeSlots.find(t => t.id === r.time_slot_id);
+      return s && s.date === target.date && timeRangeOverlap(s.time_slot, target.time_slot);
+    });
+    if (conflict) {
+      const cv = data.venues.find(v => v.id === conflict.venue_id);
+      return res.status(400).json({ error: `改期目标与您的其他预约冲突：「${cv ? cv.name : '其他场地'}」` });
+    }
+    const oldSlotId = reservation.time_slot_id;
+    reservation.venue_id = target.venue_id;
+    reservation.time_slot_id = target.id;
+    reservation.rescheduled_from = oldSlotId;
+    reservation.rescheduled_at = new Date().toISOString();
+    reservation.remark = (reservation.remark ? reservation.remark + ' ' : '') + '（改期）';
+    createNotification(
+      data,
+      reservation.user_id,
+      NOTIFY.RESCHEDULED,
+      '预约已改期',
+      `您的预约已改期到「${targetVenue ? targetVenue.name : '场地'}」${target.date} ${target.time_slot}，原时段名额已释放。`
+    );
+    // 原时段名额释放 → 候补自动递补
+    const promoted = promoteWaitlist(data, oldSlotId);
+    saveData(data);
+    res.json({ success: true, reservation, promoted: promoted ? { user_id: promoted.user_id, waitlist_id: promoted.id } : null, message: '改期成功' });
+  } catch (error) {
+    console.error('[改期] 异常:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -2116,6 +2295,49 @@ app.get('/api/notifications/unread-count', (req, res) => {
   }
 });
 
+// 通知长轮询（实时推送替代 15 秒轮询；仍用 Authorization 头，不走 query token）
+// 首次不带 since 立即返回当前时间；带 since 时挂起最多 20 秒，有新通知立刻返回 changed=true
+app.get('/api/notifications/poll', async (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const userId = sessionUser.id;
+    const sinceRaw = req.query.since;
+    const serverTime = () => new Date().toISOString();
+    if (!sinceRaw) return res.json({ success: true, changed: true, server_time: serverTime() });
+    const sinceMs = Date.parse(sinceRaw);
+    const hasNew = () => {
+      const d = loadData();
+      return d.notifications.some(n =>
+        (n.user_id == userId || n.user_id === null) &&
+        new Date(n.created_at).getTime() > sinceMs
+      );
+    };
+    if (Number.isNaN(sinceMs) || hasNew()) {
+      return res.json({ success: true, changed: true, server_time: serverTime() });
+    }
+    let done = false;
+    let timer = null;
+    const onNew = () => { if (!done && hasNew()) finish(true); };
+    const finish = (changed) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      notifyEvents.removeListener('new', onNew);
+      if (!res.writableEnded) res.json({ success: true, changed, server_time: serverTime() });
+    };
+    notifyEvents.on('new', onNew);
+    timer = setTimeout(() => finish(hasNew()), 20000);
+    req.on('close', () => {
+      done = true;
+      if (timer) clearTimeout(timer);
+      notifyEvents.removeListener('new', onNew);
+    });
+  } catch (error) {
+    if (!res.writableEnded) res.status(500).json({ error: error.message });
+  }
+});
+
 // 标记单条通知为已读
 app.post('/api/notifications/:id/read', (req, res) => {
   try {
@@ -2178,6 +2400,72 @@ app.post('/api/notifications/check-upcoming', (req, res) => {
   }
 });
 
+// 管理员：导出入学报到名单 CSV
+app.get('/api/admin/students/export', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    if (sessionUser.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+    const rows = [['学号']];
+    rosterList().forEach(sid => rows.push([sid]));
+    sendCsv(res, rows, `入学名单_${localDateStr()}.csv`);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============ 数据备份查看与恢复（管理员） ============
+const BACKUP_DIR_PATH = path.join(__dirname, 'backups');
+const DATA_BACKUP_RE = /^data\.json\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
+const DB_BACKUP_RE = /^app\.db\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$/;
+
+app.get('/api/admin/backups', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    if (sessionUser.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+    const list = fs.existsSync(BACKUP_DIR_PATH) ? fs.readdirSync(BACKUP_DIR_PATH) : [];
+    const backups = list
+      .map(name => {
+        const type = DATA_BACKUP_RE.test(name) ? 'data' : DB_BACKUP_RE.test(name) ? 'db' : null;
+        if (!type) return null;
+        const st = fs.statSync(path.join(BACKUP_DIR_PATH, name));
+        return { name, type, size: st.size, mtime: st.mtime.toISOString(), restorable: type === 'data' };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.name.localeCompare(a.name));
+    res.json({ success: true, backups });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/admin/backups/restore', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    if (sessionUser.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+    const file = String((req.body && req.body.file) || '');
+    if (DB_BACKUP_RE.test(file)) {
+      return res.status(400).json({ error: 'app.db 正在被服务占用，无法在线恢复；请停止服务后手动用备份文件覆盖 app.db 再启动' });
+    }
+    if (!DATA_BACKUP_RE.test(file)) return res.status(400).json({ error: '备份文件名无效' });
+    const src = path.join(BACKUP_DIR_PATH, file);
+    if (!fs.existsSync(src)) return res.status(404).json({ error: '备份文件不存在' });
+    // 恢复前先存一份当前数据的快照，避免恢复错版本无法回退
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    try {
+      if (fs.existsSync(DATA_FILE)) {
+        fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR_PATH, `data.json.pre-restore-${stamp}`));
+      }
+    } catch (e) { console.error('[备份恢复] 预快照失败:', e.message); }
+    fs.copyFileSync(src, DATA_FILE);
+    res.json({ success: true, message: `已从 ${file} 恢复 data.json（恢复前的数据已保存为 pre-restore-${stamp}）` });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ============ 报表导出 API ============
 
 // CSV 单元格转义（处理逗号、引号、换行）
@@ -2211,10 +2499,18 @@ app.get('/api/admin/export/reservations', (req, res) => {
       return res.status(403).json({ error: '仅管理员可执行此操作' });
     }
     const data = loadData();
+    const { date: filterDateQ, venue_id: filterVenueQ, status: filterStatusQ } = req.query;
     const rows = [['预约ID', '预约人', '学号', '场地', '日期', '时间段', '状态', '是否到场', '信誉分', '备注', '创建时间']];
 
-    data.reservations
-      .slice()
+    let exportList = data.reservations.slice();
+    if (filterDateQ) exportList = exportList.filter(r => {
+      const ts = data.timeSlots.find(t => t.id === r.time_slot_id);
+      return ts && ts.date === filterDateQ;
+    });
+    if (filterVenueQ) exportList = exportList.filter(r => r.venue_id == filterVenueQ);
+    if (filterStatusQ) exportList = exportList.filter(r => r.status === filterStatusQ);
+
+    exportList
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
       .forEach(r => {
         const user = data.users.find(u => u.id === r.user_id);
@@ -2241,7 +2537,7 @@ app.get('/api/admin/export/reservations', (req, res) => {
         ]);
       });
 
-    const filename = `预约明细_${new Date().toISOString().split('T')[0]}.csv`;
+    const filename = `预约明细_${filterDateQ || new Date().toISOString().split('T')[0]}.csv`;
     sendCsv(res, rows, filename);
   } catch (error) {
     res.status(500).json({ error: error.message });

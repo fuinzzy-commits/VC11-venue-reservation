@@ -40,6 +40,20 @@ createApp({
     const assistantCandidates = ref([]);
     const assistantLoading = ref(false);
 
+    // 个人中心统计
+    const myStats = ref(null);
+
+    // 改期弹窗
+    const showReschedule = ref(false);
+    const rescheduleTarget = ref(null);
+    const rescheduleForm = reactive({ date: '', venue_id: '', time_slot: '' });
+    const rescheduleSlots = ref([]);
+    const rescheduleLoading = ref(false);
+
+    // 管理员：备份列表 / 导出筛选
+    const backupList = ref([]);
+    const exportDate = ref('');
+
     // 信誉分
     const creditMax = ref(10);
     const creditLine = ref(6);
@@ -277,6 +291,49 @@ createApp({
         return res.json();
       },
 
+      async rescheduleReservation(id, payload) {
+        const res = await fetch(`/api/reservations/${id}/reschedule`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(payload)
+        });
+        return res.json();
+      },
+
+      async updateVenueStatus(venueId, payload) {
+        const res = await fetch(`/api/venues/${venueId}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(payload)
+        });
+        return res.json();
+      },
+
+      async getMyStatistics() {
+        const res = await fetch('/api/my/statistics', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async getBackups() {
+        const res = await fetch('/api/admin/backups', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async restoreBackup(file) {
+        const res = await fetch('/api/admin/backups/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ file })
+        });
+        return res.json();
+      },
+
+      async pollNotifications(since) {
+        const query = since ? `?since=${encodeURIComponent(since)}` : '';
+        const res = await fetch(`/api/notifications/poll${query}`, { headers: authHeaders() });
+        return res.json();
+      },
+
       async joinWaitlist(slotId) {
         const res = await fetch(`/api/time-slots/${slotId}/waitlist`, {
           method: 'POST',
@@ -451,11 +508,8 @@ createApp({
       } catch (e) {
         console.warn('[登出] 服务端撤销失败:', e.message);
       }
-      // 停止通知轮询
-      if (pollingTimer) {
-        clearInterval(pollingTimer);
-        pollingTimer = null;
-      }
+      // 停止通知长轮询
+      stopNotificationPolling();
       currentUser.value = null;
       localStorage.removeItem('user');
       localStorage.removeItem('session_token');
@@ -491,36 +545,9 @@ createApp({
         return;
       }
 
-      // 加载通知，并启动轮询（每 15 秒刷新未读数，实现准实时提醒）
+      // 加载通知，并启动长轮询（服务端 /api/notifications/poll 最长挂起 20 秒，有新通知立即返回）
       await loadNotifications();
-      if (pollingTimer) clearInterval(pollingTimer);
-      pollingTimer = setInterval(async () => {
-        if (!currentUser.value) return;
-        try {
-          const res = await api.getUnreadCount(currentUser.value.id);
-          if (res.success) unreadCount.value = res.count;
-
-          // 管理员：同步刷新统计与预约列表，新申请无需手动刷新
-          if (currentUser.value.role === 'admin') {
-            const statsRes = await api.getStatistics();
-            if (statsRes.success) Object.assign(statistics, statsRes.statistics);
-            if (showAllReservations.value) {
-              const listRes = await api.getAllReservations();
-              if (listRes.success) {
-                const weight = (s) => ({ pending: 0, approved: 1, confirmed: 1, rejected: 2 }[s] ?? 3);
-                allReservations.value = listRes.reservations.slice().sort((a, b) => {
-                  const diff = weight(a.status) - weight(b.status);
-                  return diff !== 0 ? diff : new Date(b.created_at) - new Date(a.created_at);
-                });
-              }
-            }
-          } else if (studentTab.value === 'my') {
-            // 学生停留在「我的预约」时，自动回流最新审批状态
-            const myRes = await api.getMyReservations(currentUser.value.id);
-            if (myRes.success) myReservations.value = myRes.reservations;
-          }
-        } catch (e) { console.warn('[通知轮询] 刷新失败:', e.message); }
-      }, 15000);
+      await startNotificationPolling();
 
       if (currentUser.value.role === 'student') {
         showAllReservations.value = false;
@@ -585,6 +612,8 @@ createApp({
       if (tab === 'my') {
         await loadMyReservations();
         await loadMyWaitlist();
+      } else if (tab === 'stats') {
+        await loadMyStats();
       } else if (tab === 'reserve') {
         await loadTimeSlots();
       }
@@ -608,6 +637,60 @@ createApp({
       if (!currentUser.value || currentUser.value.role !== 'student') return;
       const res = await api.getMyWaitlist();
       if (res.success) myWaitlist.value = res.waitlist;
+    };
+
+    // 学生：个人中心统计
+    const loadMyStats = async () => {
+      if (!currentUser.value || currentUser.value.role !== 'student') return;
+      const res = await api.getMyStatistics();
+      if (res.success) {
+        myStats.value = res.statistics;
+        if (typeof res.statistics.credit === 'number') studentCredit.value = res.statistics.credit;
+      }
+    };
+
+    // 学生：打开改期弹窗
+    const openRescheduleModal = async (r) => {
+      rescheduleTarget.value = r;
+      const d = new Date(); d.setDate(d.getDate() + 1);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      rescheduleForm.date = iso;
+      rescheduleForm.venue_id = '';
+      rescheduleForm.time_slot = '';
+      rescheduleSlots.value = [];
+      showReschedule.value = true;
+      await loadRescheduleSlots();
+    };
+
+    const loadRescheduleSlots = async () => {
+      rescheduleLoading.value = true;
+      try {
+        const params = { date: rescheduleForm.date };
+        if (rescheduleForm.venue_id) params.venue_id = rescheduleForm.venue_id;
+        const res = await api.getTimeSlots(params);
+        if (res.success) rescheduleSlots.value = res.slots;
+      } finally {
+        rescheduleLoading.value = false;
+      }
+    };
+
+    const confirmReschedule = async () => {
+      if (!rescheduleTarget.value) return;
+      const picked = rescheduleSlots.value.find(x => x.date === rescheduleForm.date && x.time_slot === rescheduleForm.time_slot && (!rescheduleForm.venue_id || String(x.venue_id) === String(rescheduleForm.venue_id)));
+      if (!picked) { alert('请选择目标时段'); return; }
+      if (picked.available <= 0) { alert('该时段已满，请选择其他时段'); return; }
+      const res = await api.rescheduleReservation(rescheduleTarget.value.id, {
+        venue_id: picked.venue_id, date: picked.date, time_slot: picked.time_slot
+      });
+      if (res.success) {
+        alert(res.message || '改期成功');
+        showReschedule.value = false;
+        await loadMyReservations();
+        await loadTimeSlots();
+        await loadNotifications();
+      } else {
+        alert('改期失败：' + res.error);
+      }
     };
 
     // 学生：加入候补队列
@@ -689,6 +772,8 @@ createApp({
 
           if (result.auto_approved) {
             alert(`预约已自动通过！（当前信誉分 ${result.credit} 分）\n请准时到场，未到场核实将扣 ${creditPenalty.value} 分。`);
+          } else if (result.pending_review) {
+            alert(`预约已提交，等待管理员审批（当前信誉分 ${result.credit} 分）。\n可在「我的预约」查看审批状态。`);
           } else {
             alert(`预约申请已被自动驳回。\n当前信誉分 ${result.credit} 分，低于 ${creditLine.value} 分，暂不能预约。`);
           }
@@ -834,7 +919,9 @@ createApp({
         coords: (v.latitude !== null && v.longitude !== null) ? `${v.longitude},${v.latitude}` : '',
         latitude: v.latitude ?? '',
         longitude: v.longitude ?? '',
-        checkin_radius: v.checkin_radius ?? 200
+        checkin_radius: v.checkin_radius ?? 200,
+        maintenance: v.maintenance === true,
+        maintenance_note: v.maintenance_note || ''
       }));
     };
 
@@ -961,6 +1048,47 @@ createApp({
     const closeMapPicker = () => {
       showMapPicker.value = false;
       pickerVenue.value = null;
+    };
+
+    // 管理员：切换场地维护状态
+    const toggleMaintenance = async (s) => {
+      const next = !s.maintenance;
+      let note = s.maintenance_note || '';
+      if (next) {
+        note = prompt('维护说明（可选，例如：设备检修，明日恢复）：', note || '') ?? '';
+      }
+      const res = await api.updateVenueStatus(s.id, { maintenance: next, note });
+      if (res.success) {
+        s.maintenance = res.venue.maintenance;
+        s.maintenance_note = res.venue.maintenance_note;
+        alert(res.message || '已更新');
+        const v = await api.getVenues();
+        if (v.success) venues.value = v.venues;
+      } else {
+        alert('设置失败：' + res.error);
+      }
+    };
+
+    // 管理员：备份列表与恢复
+    const loadBackups = async () => {
+      const res = await api.getBackups();
+      if (res.success) backupList.value = res.backups;
+    };
+
+    const restoreBackup = async (b) => {
+      if (!b.restorable) {
+        alert('app.db 备份无法在线恢复，请停止服务后手动覆盖 app.db 再启动');
+        return;
+      }
+      if (!confirm(`确认从备份 ${b.name} 恢复 data.json？当前数据会先自动留一份 pre-restore 快照。`)) return;
+      const res = await api.restoreBackup(b.name);
+      if (res.success) {
+        alert(res.message || '恢复成功');
+        await loadBackups();
+        await refreshData();
+      } else {
+        alert('恢复失败：' + res.error);
+      }
     };
 
     // 管理员：刷新数据（统计 + 预约列表，待审批排在最前）
@@ -1184,7 +1312,8 @@ createApp({
 
     const exportReservations = async () => {
       try {
-        const res = await fetch('/api/admin/export/reservations', {
+        const query = exportDate.value ? `?date=${encodeURIComponent(exportDate.value)}` : '';
+        const res = await fetch('/api/admin/export/reservations' + query, {
           headers: {
             'Authorization': 'Bearer ' + getToken()
           }
@@ -1236,8 +1365,93 @@ createApp({
       }
     };
 
+    // ============ 通知长轮询（实时推送） ============
+    let pollSeq = 0;
+    let pollTimer = null;
+
+    const stopNotificationPolling = () => {
+      pollSeq++;
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    };
+
+    // 收到推送后的数据回流（原 15 秒轮询体）
+    const refreshFromPoll = async () => {
+      if (!currentUser.value) return;
+      try {
+        const res = await api.getUnreadCount(currentUser.value.id);
+        if (res.success) unreadCount.value = res.count;
+        await loadNotifications();
+        if (currentUser.value.role === 'admin') {
+          const statsRes = await api.getStatistics();
+          if (statsRes.success) Object.assign(statistics, statsRes.statistics);
+          if (showAllReservations.value) {
+            const listRes = await api.getAllReservations();
+            if (listRes.success) {
+              const weight = (s) => ({ pending: 0, approved: 1, confirmed: 1, rejected: 2 }[s] ?? 3);
+              allReservations.value = listRes.reservations.slice().sort((a, b) => {
+                const diff = weight(a.status) - weight(b.status);
+                return diff !== 0 ? diff : new Date(b.created_at) - new Date(a.created_at);
+              });
+            }
+          }
+        } else if (currentUser.value.role === 'student') {
+          if (studentTab.value === 'my') {
+            const myRes = await api.getMyReservations(currentUser.value.id);
+            if (myRes.success) myReservations.value = myRes.reservations;
+          } else if (studentTab.value === 'stats') {
+            await loadMyStats();
+          }
+        }
+      } catch (e) { console.warn('[通知推送] 刷新失败:', e.message); }
+    };
+
+    const startNotificationPolling = async () => {
+      stopNotificationPolling();
+      const mySeq = pollSeq;
+      let since = new Date().toISOString();
+      try {
+        const u = await api.getUnreadCount(currentUser.value.id);
+        if (u.success) unreadCount.value = u.count;
+      } catch (e) { /* 忽略 */ }
+      const tick = async () => {
+        if (mySeq !== pollSeq || !currentUser.value) return;
+        try {
+          const r = await api.pollNotifications(since);
+          if (mySeq !== pollSeq || !currentUser.value) return;
+          if (r && r.success) {
+            if (r.server_time) since = r.server_time;
+            if (r.changed) await refreshFromPoll();
+          }
+        } catch (e) { /* 网络抖动，稍后重试 */ }
+        if (mySeq !== pollSeq || !currentUser.value) return;
+        pollTimer = setTimeout(tick, 500);
+      };
+      tick();
+    };
+
+    const exportRoster = async () => {
+      try {
+        const res = await fetch('/api/admin/students/export', {
+          headers: { 'Authorization': 'Bearer ' + getToken() }
+        });
+        if (!res.ok) { const err = await res.json(); alert('导出失败：' + (err.error || '未知错误')); return; }
+        const csv = await res.text();
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `入学名单_${new Date().toISOString().split('T')[0]}.csv`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch (e) { alert('导出失败：' + e.message); }
+    };
+
     // ============ 生命周期 ============
     onMounted(async () => {
+      // PWA：注册 Service Worker（离线可打开静态资源）
+      if ('serviceWorker' in navigator) {
+        try { navigator.serviceWorker.register('/sw.js').catch(() => {}); } catch (e) { /* 忽略 */ }
+      }
       // 检查是否已登录
       const savedUser = localStorage.getItem('user');
       if (savedUser) {
@@ -1314,6 +1528,16 @@ createApp({
       assistantLoading,
       runAssistant,
       reserveCandidate,
+      myStats,
+      loadMyStats,
+      showReschedule,
+      rescheduleTarget,
+      rescheduleForm,
+      rescheduleSlots,
+      rescheduleLoading,
+      openRescheduleModal,
+      loadRescheduleSlots,
+      confirmReschedule,
 
       // 管理员
       showAllReservations,
@@ -1359,6 +1583,12 @@ createApp({
       // 报表导出
       exportReservations,
       exportStatistics,
+      exportDate,
+      exportRoster,
+      toggleMaintenance,
+      backupList,
+      loadBackups,
+      restoreBackup,
 
       // 工具
       today,

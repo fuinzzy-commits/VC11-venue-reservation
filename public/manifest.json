@@ -1,0 +1,14 @@
+{
+  "name": "VC11 体育馆场地预约系统",
+  "short_name": "体育馆预约",
+  "description": "高校体育馆无人值守预约与到场核验系统",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#2563eb",
+  "icons": [
+    { "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
