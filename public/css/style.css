@@ -1,8 +1,8 @@
 /* 全局样式 */
 :root {
-  --sport-primary: #0e9f6e;
-  --sport-primary-dark: #0b7a55;
-  --sport-gradient: linear-gradient(135deg, #16a34a 0%, #0e9f6e 55%, #0b7a55 100%);
+  --sport-primary: #2563eb;
+  --sport-primary-dark: #1d4ed8;
+  --sport-gradient: linear-gradient(135deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
 }
 
 * {
@@ -12,16 +12,16 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  /* 运动场主题：绿茵渐变 + 跑道同心弧线纹理（内联 SVG，离线可用） */
-  background-color: #0b7a55;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* 运动场主题：蓝白渐变 + 跑道弧线纹理（内联 SVG，离线可用） */
+  background-color: #dbeafe;
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360' viewBox='0 0 360 360'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.09' stroke-width='2'%3E%3Ccircle cx='180' cy='180' r='60'/%3E%3Ccircle cx='180' cy='180' r='95'/%3E%3Ccircle cx='180' cy='180' r='130'/%3E%3Ccircle cx='180' cy='180' r='165'/%3E%3Cpath d='M0 180h360M180 0v360' stroke-opacity='0.05'/%3E%3C/g%3E%3C/svg%3E"),
-    radial-gradient(circle at 20% 15%, rgba(255, 255, 255, 0.16), transparent 45%),
-    linear-gradient(135deg, #16a34a 0%, #0e9f6e 45%, #0b6e57 100%);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360' viewBox='0 0 360 360'%3E%3Cg fill='none' stroke='%232563eb' stroke-opacity='0.08' stroke-width='2'%3E%3Ccircle cx='180' cy='180' r='60'/%3E%3Ccircle cx='180' cy='180' r='95'/%3E%3Ccircle cx='180' cy='180' r='130'/%3E%3Ccircle cx='180' cy='180' r='165'/%3E%3Cpath d='M0 180h360M180 0v360' stroke-opacity='0.05'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(circle at 15% 10%, rgba(255, 255, 255, 0.9), transparent 45%),
+    linear-gradient(160deg, #f2f8ff 0%, #e3f0ff 45%, #cfe4ff 100%);
   background-attachment: fixed;
   min-height: 100vh;
-  color: #333;
+  color: #1e293b;
 }
 
 #app {
@@ -48,7 +48,7 @@ body {
 
 .login-box h1 {
   text-align: center;
-  color: #0e9f6e;
+  color: #2563eb;
   margin-bottom: 8px;
   font-size: 28px;
 }
@@ -78,8 +78,8 @@ body {
 }
 
 .tabs button.active {
-  color: #0e9f6e;
-  border-bottom: 2px solid #0e9f6e;
+  color: #2563eb;
+  border-bottom: 2px solid #2563eb;
   font-weight: bold;
 }
 
@@ -95,13 +95,13 @@ form input {
 
 form input:focus {
   outline: none;
-  border-color: #0e9f6e;
+  border-color: #2563eb;
 }
 
 form button {
   width: 100%;
   padding: 14px;
-  background: linear-gradient(135deg, #0e9f6e 0%, #0b7a55 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: white;
   border: none;
   border-radius: 8px;
@@ -150,7 +150,7 @@ form button:disabled {
 .logo {
   font-size: 20px;
   font-weight: bold;
-  color: #0e9f6e;
+  color: #2563eb;
 }
 
 .user-info {
@@ -161,7 +161,7 @@ form button:disabled {
 
 .btn-small {
   padding: 6px 16px;
-  background: #0e9f6e;
+  background: #2563eb;
   color: white;
   border: none;
   border-radius: 6px;
@@ -196,7 +196,7 @@ form button:disabled {
 .stat-value {
   font-size: 36px;
   font-weight: bold;
-  color: #0e9f6e;
+  color: #2563eb;
 }
 
 .stat-label {
@@ -227,8 +227,8 @@ form button:disabled {
 .credit-badge {
   display: inline-block;
   padding: 4px 12px;
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: #eff6ff;
+  color: #1d4ed8;
   border-radius: 14px;
   font-size: 13px;
   font-weight: 600;
@@ -246,7 +246,7 @@ form button:disabled {
   padding: 16px 20px;
   margin-bottom: 20px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-  border-left: 4px solid #4caf50;
+  border-left: 4px solid #60a5fa;
 }
 
 .credit-notice.low {
@@ -261,7 +261,7 @@ form button:disabled {
 
 .credit-notice-main strong {
   font-size: 20px;
-  color: #2e7d32;
+  color: #1d4ed8;
 }
 
 .credit-notice.low .credit-notice-main strong {
@@ -293,7 +293,7 @@ form button:disabled {
 
 .credit-cell {
   font-weight: 600;
-  color: #2e7d32;
+  color: #1d4ed8;
 }
 
 .credit-cell.low {
@@ -324,8 +324,8 @@ form button:disabled {
   color: #e65100;
 }
 .checkin-in {
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 .checkin-out {
   background: #e3f2fd;
@@ -393,7 +393,7 @@ form button:disabled {
 
 .btn-primary {
   padding: 10px 20px;
-  background: #0e9f6e;
+  background: #2563eb;
   color: white;
   border: none;
   border-radius: 8px;
@@ -423,7 +423,7 @@ form button:disabled {
 
 .btn-success {
   padding: 6px 12px;
-  background: #28a745;
+  background: #3b82f6;
   color: white;
   border: none;
   border-radius: 6px;
@@ -517,8 +517,8 @@ form button:disabled {
 }
 
 .guest-badge {
-  background: #e0f2f1;
-  color: #00695c;
+  background: #e0edff;
+  color: #1e40af;
   font-size: 12px;
   padding: 3px 10px;
   border-radius: 12px;
@@ -562,8 +562,8 @@ form button:disabled {
 .map-picker-status {
   margin-top: 10px;
   font-size: 13px;
-  color: #2e7d32;
-  background: #e8f5e9;
+  color: #1d4ed8;
+  background: #eff6ff;
   padding: 8px 12px;
   border-radius: 6px;
 }
@@ -630,7 +630,7 @@ form button:disabled {
 .venue-card .venue-name {
   font-weight: bold;
   font-size: 18px;
-  color: #0e9f6e;
+  color: #2563eb;
   margin-bottom: 8px;
 }
 
@@ -704,7 +704,7 @@ form button:disabled {
 }
 
 .slot-header {
-  background: #0e9f6e;
+  background: #2563eb;
   color: white;
   padding: 12px 16px;
   display: flex;
@@ -752,7 +752,7 @@ form button:disabled {
 .btn-book {
   width: 100%;
   padding: 10px;
-  background: #28a745;
+  background: #3b82f6;
   color: white;
   border: none;
   border-radius: 6px;
@@ -792,7 +792,7 @@ form button:disabled {
 .reservation-header .venue-name {
   font-size: 18px;
   font-weight: bold;
-  color: #0e9f6e;
+  color: #2563eb;
 }
 
 .reservation-header .status {
@@ -913,7 +913,7 @@ form button:disabled {
 
 .modal-content h3 {
   margin-bottom: 20px;
-  color: #0e9f6e;
+  color: #2563eb;
 }
 
 .modal-body p {
@@ -1079,9 +1079,9 @@ form button:disabled {
 }
 
 .btn-tiny:hover {
-  background: #0e9f6e;
+  background: #2563eb;
   color: #fff;
-  border-color: #0e9f6e;
+  border-color: #2563eb;
 }
 
 .notification-list {
@@ -1132,7 +1132,7 @@ form button:disabled {
 .unread-dot {
   width: 7px;
   height: 7px;
-  background: #0e9f6e;
+  background: #2563eb;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -1194,7 +1194,7 @@ form button:disabled {
 }
 
 .btn-export:hover {
-  border-color: #0e9f6e;
+  border-color: #2563eb;
   background: #fff;
   transform: translateY(-2px);
   box-shadow: 0 8px 20px rgba(14, 159, 110, 0.18);
@@ -1239,8 +1239,8 @@ form button:disabled {
 .roster-count {
   font-size: 12px;
   font-weight: 500;
-  color: #0e9f6e;
-  background: #e8f8f1;
+  color: #2563eb;
+  background: #eef4ff;
   padding: 3px 10px;
   border-radius: 12px;
   margin-left: 6px;
@@ -1269,7 +1269,7 @@ form button:disabled {
 
 .roster-single-row input:focus {
   outline: none;
-  border-color: #0e9f6e;
+  border-color: #2563eb;
 }
 
 .roster-single-row .btn-primary {
@@ -1291,7 +1291,7 @@ form button:disabled {
 
 .roster-textarea:focus {
   outline: none;
-  border-color: #0e9f6e;
+  border-color: #2563eb;
 }
 
 .roster-actions {
@@ -1308,8 +1308,8 @@ form button:disabled {
 .roster-result {
   margin-top: 12px;
   padding: 10px 14px;
-  background: #e8f8f1;
-  color: #0b7a55;
+  background: #eef4ff;
+  color: #1d4ed8;
   border-radius: 8px;
   font-size: 13px;
 }
@@ -1366,7 +1366,7 @@ form button:disabled {
 .cal-venue-col { background: #f8fafc; font-weight: 600; white-space: nowrap; text-align: left !important; padding-left: 8px !important; }
 .cal-cell { cursor: pointer; min-width: 62px; height: 38px; transition: filter .12s; }
 .cal-cell:hover { filter: brightness(0.94); }
-.cal-open { background: #dcfce7; color: #166534; }
+.cal-open { background: #dbeafe; color: #1e40af; }
 .cal-tight { background: #fef9c3; color: #854d0e; }
 .cal-full { background: #fee2e2; color: #991b1b; cursor: not-allowed; }
 .cal-empty { background: #f8fafc; color: #cbd5e1; cursor: default; }
@@ -1401,12 +1401,12 @@ form button:disabled {
 .monthly-bar-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .monthly-label { width: 72px; color: #64748b; }
 .monthly-track { flex: 1; height: 12px; background: #e2e8f0; border-radius: 6px; overflow: hidden; }
-.monthly-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #22c55e); border-radius: 6px; }
+.monthly-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #60a5fa); border-radius: 6px; }
 .monthly-count { width: 24px; text-align: right; color: #334155; }
 .export-filter-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: #475569; flex-wrap: wrap; }
 .export-date-input { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
 .maint-tag { display: inline-block; padding: 1px 6px; border-radius: 8px; background: #fee2e2; color: #991b1b; font-size: 11px; font-weight: 600; }
-.open-tag { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 8px; background: #dcfce7; color: #166534; font-size: 11px; }
+.open-tag { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 8px; background: #dbeafe; color: #1e40af; font-size: 11px; }
 .backup-section { margin-top: 20px; padding: 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
 .backup-section h3 { margin: 0 0 6px; font-size: 16px; }
 .backup-table { margin-top: 10px; font-size: 12px; }
@@ -1428,4 +1428,144 @@ form button:disabled {
   .modal-content { width: 94vw; max-width: 94vw; }
   .notification-panel { position: fixed; right: 8px; left: 8px; top: 60px; width: auto; }
   input, select, textarea, button { font-size: 16px; } /* 防止 iOS 聚焦自动放大 */
+}
+
+
+/* ===================== v1.4 视觉改版：体育场景 + 玻璃卡片 ===================== */
+.login-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+  overflow: hidden;
+}
+.login-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  user-select: none;
+}
+.login-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.22) 42%, rgba(219,234,254,0.02) 100%);
+  pointer-events: none;
+}
+.login-box {
+  position: relative;
+  z-index: 2;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 28px;
+  padding: 36px 36px 30px;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 28px 80px rgba(30, 58, 138, 0.28), 0 0 0 1px rgba(191, 219, 254, 0.8), inset 0 1px 0 rgba(255,255,255,0.95);
+}
+.login-box h1 {
+  color: #1e3a8a;
+  font-size: 26px;
+  letter-spacing: 0.5px;
+  margin-bottom: 6px;
+  background: linear-gradient(120deg, #1e3a8a 0%, #2563eb 60%, #3b82f6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.login-box .subtitle {
+  color: #1d4ed8;
+  font-size: 13px;
+  letter-spacing: 1px;
+  margin-bottom: 22px;
+}
+.login-box .tabs { border-bottom: 2px solid #dbeafe; }
+.login-box .tabs button { color: #64748b; border-radius: 10px 10px 0 0; }
+.login-box .tabs button.active { color: #1d4ed8; border-bottom: 2px solid #2563eb; background: rgba(219, 234, 254, 0.5); }
+.login-box form input {
+  background: rgba(255,255,255,0.85);
+  border: 2px solid #dbeafe;
+  border-radius: 12px;
+}
+.login-box form input:focus { border-color: #3b82f6; box-shadow: 0 0 0 4px rgba(59,130,246,0.14); }
+.login-box form button {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  border-radius: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
+}
+.login-box form button:hover { transform: translateY(-1px); box-shadow: 0 14px 28px rgba(37, 99, 235, 0.4); }
+.login-box .btn-guest {
+  background: rgba(255,255,255,0.85);
+  border: 2px solid #bfdbfe;
+  color: #1d4ed8;
+  border-radius: 12px;
+}
+.login-box .btn-guest:hover { background: #eff6ff; border-color: #60a5fa; }
+.login-box .hint { color: #334155; font-size: 13px; }
+.login-box input::placeholder { color: #94a3b8; }
+.login-box .tabs button.active { background: #dbeafe; font-weight: 700; }
+
+/* 主界面玻璃化 */
+.main-container { position: relative; }
+.header {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(30, 58, 138, 0.10);
+}
+.logo { color: #1d4ed8; font-weight: 700; letter-spacing: 0.5px; }
+.tabs button.active { color: #1d4ed8; border-bottom-color: #2563eb; }
+.tabs { border-bottom-color: #dbeafe; }
+.admin-panel, .student-panel, .stat-card, .venue-card, .time-slot-card, .table-container, .backup-section, .location-settings {
+  border-radius: 16px;
+  border-color: #dbeafe;
+  box-shadow: 0 8px 24px rgba(30, 58, 138, 0.06);
+}
+.stat-card { background: linear-gradient(160deg, #ffffff 0%, #f2f7ff 100%); }
+.stat-value { color: #1d4ed8; }
+.demo-banner { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; border-radius: 12px; }
+.btn-primary { background: linear-gradient(135deg, #2563eb, #1d4ed8); border-radius: 10px; }
+.btn-secondary { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 10px; }
+.data-table th { background: #eff6ff; color: #1e3a8a; }
+.data-table tr:hover td { background: #f5f9ff; }
+.modal-content { border-radius: 20px; border: 1px solid #dbeafe; box-shadow: 0 24px 70px rgba(30,58,138,0.25); }
+.time-slot-card { border: 1px solid #dbeafe; transition: transform .15s ease, box-shadow .15s ease; }
+.time-slot-card:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(37,99,235,0.14); }
+
+/* 启动等待遮罩（页面加载时） */
+#boot-splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  background: radial-gradient(circle at 50% 40%, #ffffff 0%, #e3f0ff 55%, #cfe4ff 100%);
+  transition: opacity .35s ease;
+}
+#boot-splash .boot-ball {
+  width: 54px; height: 54px; border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #93c5fd, #2563eb 60%, #1e3a8a);
+  box-shadow: 0 10px 26px rgba(37,99,235,0.35);
+  animation: boot-bounce 1.05s cubic-bezier(.5,0,.5,1) infinite;
+}
+#boot-splash .boot-text { color: #1e3a8a; font-size: 15px; letter-spacing: 1px; }
+@keyframes boot-bounce {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  45% { transform: translateY(-38px) scale(0.96, 1.04); }
+  55% { transform: translateY(-38px) scale(1.02, 0.98); }
+  90% { transform: translateY(0) scale(1.08, 0.92); }
+}
+@media (max-width: 768px) {
+  .login-box { padding: 26px 20px 22px; border-radius: 22px; }
+  .login-box h1 { font-size: 22px; }
+  .login-scene { object-position: 62% center; }
 }

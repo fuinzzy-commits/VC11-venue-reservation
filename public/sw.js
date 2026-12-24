@@ -1,6 +1,6 @@
 // PWA Service Worker：静态资源 network-first，离线回退缓存；API 请求永不缓存
-const CACHE = 'vc11-static-v1';
-const ASSETS = ['/', '/index.html', '/css/style.css', '/js/app.js', '/vendor/vue.global.js', '/manifest.json', '/icons/icon.svg'];
+const CACHE = 'vc11-static-v2';
+const ASSETS = ['/', '/index.html', '/css/style.css', '/js/app.js', '/vendor/vue.global.js', '/manifest.json', '/icons/icon.svg', '/img/sports-scene.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
   self.skipWaiting();

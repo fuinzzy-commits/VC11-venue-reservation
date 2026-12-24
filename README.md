@@ -54,6 +54,8 @@ npm run smoke      # 仅跑冒烟测试
 
 各测试位于 `tests/` 目录，可单独运行：`node tests/test-smoke.js`、`node tests/test-contract.js`、`node tests/test-register.js`、`node tests/test-session-check3.js`、`node tests/test-health.js`、`node tests/test-enhancements.js`（33 条：禁退/冲突/候补递补/助手/三档审批/改期/维护/统计/导出/备份/长轮询）；`node tests/test-checkout-chain.js` 含 130 秒真实等待，单独手动运行。
 
+**界面与启动体验（v1.4 视觉改版）**：登录页为体育场景插画（`public/img/sports-scene.svg`，手绘矢量、无第三方水印）+ 居中毛玻璃卡片；主界面统一蓝白运动主题；启动脚本先打开 `scripts/启动等待.html`（弹跳球动画 + 三步进度 + 自动轮询 `/api/health`，就绪后自动跳转），页面加载时另有首屏遮罩。
+
 **功能一览（v1.3）**：信誉分三档审批（≥8 自动通过、6~8 人工审批、<6 自动驳回）；跨场地时段冲突校验；满员候补队列（取消/改期释放名额自动递补）；开场前 1 小时禁退；预约改期；场地维护状态；日历视图（场地×时段）；自然语言预约助手（离线规则解析）；个人统计；按日期筛选导出与名单导出；数据备份查看/在线恢复 data.json；通知长轮询实时推送；PWA（manifest + Service Worker，可添加到主屏）与移动端适配。
 
 全端下线：登录后点击「下线所有设备」按钮（或 `POST /api/logout-all`，携带本人 token），可撤销该账号名下全部会话（换设备或怀疑泄露时使用）。

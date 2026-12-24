@@ -1448,6 +1448,9 @@ createApp({
 
     // ============ 生命周期 ============
     onMounted(async () => {
+      // 移除首屏启动遮罩
+      const splash = document.getElementById('boot-splash');
+      if (splash) { splash.style.opacity = '0'; setTimeout(() => splash.remove(), 380); }
       // PWA：注册 Service Worker（离线可打开静态资源）
       if ('serviceWorker' in navigator) {
         try { navigator.serviceWorker.register('/sw.js').catch(() => {}); } catch (e) { /* 忽略 */ }

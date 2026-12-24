@@ -11,9 +11,14 @@
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
+  <div id="boot-splash" aria-hidden="true">
+    <div class="boot-ball"></div>
+    <div class="boot-text">正在载入体育馆预约系统…</div>
+  </div>
   <div id="app">
     <!-- 登录页面 -->
     <div v-if="!currentUser" class="login-container">
+      <img class="login-scene" src="/img/sports-scene.svg" alt="" aria-hidden="true">
       <div class="login-box">
         <h1>🏟️ 体育馆预约系统</h1>
         <p class="subtitle">VC11 - 自由校园系统</p>

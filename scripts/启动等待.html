@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VC11 体育馆预约系统 · 正在启动</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(160deg, #f2f8ff 0%, #e3f0ff 45%, #cfe4ff 100%);
+    color: #1e3a8a; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .bg-wave { position: fixed; left: 0; right: 0; bottom: 0; height: 46vh; pointer-events: none; }
+  .bg-spot { position: fixed; border-radius: 50%; filter: blur(2px); opacity: .55; pointer-events: none; }
+  .spot1 { width: 420px; height: 420px; left: -120px; top: -120px; background: radial-gradient(circle, #ffffff, transparent 70%); }
+  .spot2 { width: 360px; height: 360px; right: -100px; bottom: -80px; background: radial-gradient(circle, #93c5fd, transparent 70%); }
+  .card {
+    position: relative; z-index: 2; width: min(520px, 92vw);
+    background: rgba(255,255,255,.82); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(255,255,255,.95); border-radius: 28px; padding: 40px 38px 32px;
+    box-shadow: 0 24px 70px rgba(30,58,138,.22), inset 0 1px 0 rgba(255,255,255,.9); text-align: center;
+  }
+  .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; letter-spacing: 2px; color: #3b82f6; margin-bottom: 18px; }
+  .brand::before, .brand::after { content: ""; width: 26px; height: 2px; background: linear-gradient(90deg, transparent, #93c5fd); border-radius: 2px; }
+  .brand::after { transform: scaleX(-1); }
+  h1 { font-size: 26px; letter-spacing: .5px; background: linear-gradient(120deg,#1e3a8a,#2563eb 60%,#3b82f6); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { margin-top: 6px; font-size: 13px; color: #64748b; }
+  .stage { position: relative; height: 120px; margin: 18px 0 6px; display: flex; align-items: flex-end; justify-content: center; gap: 26px; }
+  .ball { width: 46px; height: 46px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, #93c5fd, #2563eb 60%, #1e3a8a); box-shadow: 0 12px 26px rgba(37,99,235,.35); animation: bounce 1.05s cubic-bezier(.5,0,.5,1) infinite; }
+  .ball.small { width: 26px; height: 26px; animation-delay: .22s; opacity: .85; }
+  .ball.tiny { width: 16px; height: 16px; animation-delay: .44s; opacity: .65; }
+  .floor { position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); width: 220px; height: 10px; border-radius: 50%; background: radial-gradient(ellipse, rgba(30,58,138,.18), transparent 70%); }
+  @keyframes bounce {
+    0%, 100% { transform: translateY(0) scale(1,1); }
+    45% { transform: translateY(-64px) scale(.96,1.04); }
+    55% { transform: translateY(-64px) scale(1.02,.98); }
+    90% { transform: translateY(0) scale(1.08,.92); }
+  }
+  .bar { height: 8px; border-radius: 99px; background: #dbeafe; overflow: hidden; margin: 14px 4px 12px; }
+  .bar > i { display: block; height: 100%; width: 38%; border-radius: 99px; background: linear-gradient(90deg, #60a5fa, #2563eb); animation: slide 1.3s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+  .steps { display: grid; gap: 8px; text-align: left; margin: 4px 4px 16px; }
+  .step { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #94a3b8; transition: color .2s; }
+  .step .dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #cbd5e1; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; color: transparent; }
+  .step.active { color: #1d4ed8; font-weight: 600; }
+  .step.active .dot { border-color: #2563eb; border-top-color: transparent; animation: spin .8s linear infinite; }
+  .step.done { color: #1e3a8a; }
+  .step.done .dot { background: #2563eb; border-color: #2563eb; color: #fff; animation: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .status { font-size: 13px; color: #64748b; min-height: 20px; }
+  .actions { margin-top: 14px; display: none; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .actions.show { display: flex; }
+  .btn { border: none; cursor: pointer; padding: 10px 18px; border-radius: 12px; font-size: 14px; font-weight: 600; text-decoration: none; display: inline-block; }
+  .btn-main { background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; box-shadow: 0 10px 24px rgba(37,99,235,.32); }
+  .btn-ghost { background: rgba(255,255,255,.85); border: 2px solid #bfdbfe; color: #1d4ed8; }
+  .tip { margin-top: 16px; font-size: 12px; color: #94a3b8; line-height: 1.7; }
+  .err { color: #b91c1c; font-size: 13px; margin-top: 6px; display: none; }
+  .err.show { display: block; }
+</style>
+</head>
+<body>
+  <div class="bg-spot spot1"></div><div class="bg-spot spot2"></div>
+  <svg class="bg-wave" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 170 C 240 90 460 180 700 220 C 940 260 1180 200 1440 130 L1440 320 L0 320 Z" fill="#93c5fd" opacity="0.55"/>
+    <path d="M0 220 C 260 160 480 230 720 260 C 980 292 1200 240 1440 190 L1440 320 L0 320 Z" fill="#3b82f6" opacity="0.55"/>
+    <path d="M0 270 C 280 220 520 280 780 298 C 1040 316 1240 280 1440 250 L1440 320 L0 320 Z" fill="#1d4ed8"/>
+  </svg>
+  <div class="card">
+    <div class="brand">VC11 · 体育馆场地预约系统</div>
+    <h1>正在启动本地服务</h1>
+    <p class="sub">全程本地运行，无需联网</p>
+    <div class="stage">
+      <div class="ball tiny"></div><div class="ball small"></div><div class="ball"></div><div class="ball small"></div><div class="ball tiny"></div>
+      <div class="floor"></div>
+    </div>
+    <div class="bar"><i></i></div>
+    <div class="steps">
+      <div class="step" id="s1"><span class="dot">✓</span>检查 Node.js 与项目依赖</div>
+      <div class="step" id="s2"><span class="dot">✓</span>启动本地服务器（端口 3001）</div>
+      <div class="step" id="s3"><span class="dot">✓</span>连接服务并载入页面</div>
+    </div>
+    <div class="status" id="status">正在等待服务响应…</div>
+    <div class="err" id="err"></div>
+    <div class="actions" id="actions">
+      <a class="btn btn-main" id="go" href="http://localhost:3001">立即进入系统</a>
+      <a class="btn btn-ghost" href="http://localhost:3001/api/health" target="_blank">查看服务状态</a>
+    </div>
+    <p class="tip">若长时间无响应，请查看弹出的「VC11 服务器」窗口中的报错；<br>常见原因：端口 3001 被其他程序占用。</p>
+  </div>
+<script>
+(function () {
+  var BASE = 'http://localhost:3001';
+  var s1 = document.getElementById('s1'), s2 = document.getElementById('s2'), s3 = document.getElementById('s3');
+  var statusEl = document.getElementById('status'), errEl = document.getElementById('err'), actions = document.getElementById('actions');
+  s1.className = 'step done'; s2.className = 'step active';
+  var tries = 0, t0 = Date.now(), done = false;
+  function setStep(el, cls) { el.className = 'step ' + cls; }
+  function finish() {
+    if (done) return; done = true;
+    setStep(s2, 'done'); setStep(s3, 'active');
+    statusEl.textContent = '服务已就绪，正在进入系统…';
+    setTimeout(function () { window.location.href = BASE + '/'; }, 650);
+  }
+  function fail(msg) {
+    errEl.textContent = msg; errEl.className = 'err show';
+    statusEl.textContent = '等待超时，可点击下方按钮重试';
+    actions.className = 'actions show';
+  }
+  function poll() {
+    if (done) return;
+    tries++;
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 1500);
+    fetch(BASE + '/api/health', { cache: 'no-store', signal: ctl.signal })
+      .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (j && j.status === 'ok') {
+          statusEl.textContent = '已连接 · 版本 ' + (j.version || '') + '，用时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒';
+          finish();
+        } else { throw new Error('服务返回异常'); }
+      })
+      .catch(function () {
+        if (Date.now() - t0 > 30000) { fail('30 秒内未检测到服务（http://localhost:3001/api/health 无响应）。'); return; }
+        setTimeout(poll, 700);
+      });
+  }
+  poll();
+})();
+</script>
+</body>
+</html>

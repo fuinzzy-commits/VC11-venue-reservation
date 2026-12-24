@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMid slice">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+    <stop offset="0" stop-color="#f2f8ff"/><stop offset="0.55" stop-color="#e3f0ff"/><stop offset="1" stop-color="#cfe4ff"/>
+  </linearGradient>
+  <linearGradient id="wave1" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#1e3a8a"/><stop offset="1" stop-color="#1d4ed8"/>
+  </linearGradient>
+  <linearGradient id="wave2" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#60a5fa"/>
+  </linearGradient>
+  <linearGradient id="wave3" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#93c5fd"/><stop offset="1" stop-color="#dbeafe"/>
+  </linearGradient>
+  <radialGradient id="glow" cx="0.5" cy="0.45" r="0.6">
+    <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+
+<!-- background -->
+<rect width="1600" height="900" fill="url(#bg)"/>
+<circle cx="420" cy="200" r="330" fill="url(#glow)"/>
+<circle cx="1250" cy="520" r="300" fill="#ffffff" opacity="0.35"/>
+<circle cx="140" cy="640" r="220" fill="#bfdbfe" opacity="0.45"/>
+<circle cx="1520" cy="140" r="170" fill="#dbeafe" opacity="0.7"/>
+<g fill="#60a5fa" opacity="0.25">
+  <circle cx="560" cy="110" r="4"/><circle cx="610" cy="70" r="3"/><circle cx="1050" cy="90" r="4"/>
+  <circle cx="1100" cy="140" r="3"/><circle cx="500" cy="640" r="4"/><circle cx="1180" cy="640" r="3"/>
+</g>
+
+<!-- bottom layered waves -->
+<path d="M0 640 C 220 560, 420 640, 620 700 C 840 765, 1040 700, 1220 640 C 1380 590, 1500 620, 1600 660 L1600 900 L0 900 Z" fill="url(#wave3)" opacity="0.85"/>
+<path d="M0 710 C 200 650, 400 700, 600 760 C 820 825, 1020 780, 1220 710 C 1380 655, 1500 690, 1600 730 L1600 900 L0 900 Z" fill="url(#wave2)" opacity="0.9"/>
+<path d="M0 790 C 240 730, 460 790, 680 835 C 900 880, 1120 840, 1320 790 C 1450 760, 1540 775, 1600 800 L1600 900 L0 900 Z" fill="url(#wave1)"/>
+<path d="M0 845 C 260 800, 520 850, 800 870 C 1080 890, 1340 850, 1600 835 L1600 900 L0 900 Z" fill="#172554"/>
+
+<!-- ================= 1. Badminton (top-left) ================= -->
+<g transform="translate(70,60)">
+  <path d="M150 86 Q 236 14 310 26" fill="none" stroke="#60a5fa" stroke-width="4" stroke-dasharray="10 10" stroke-linecap="round"/>
+  <path d="M96 176 L62 236" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="56" cy="244" rx="20" ry="9" fill="#ffffff" stroke="#bfdbfe" stroke-width="2"/>
+  <path d="M126 176 L160 232" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="168" cy="240" rx="20" ry="9" fill="#ffffff" stroke="#bfdbfe" stroke-width="2"/>
+  <path d="M84 96 Q112 78 138 98 L144 178 Q112 192 86 176 Z" fill="#ffffff" stroke="#bfdbfe" stroke-width="3"/>
+  <path d="M86 168 Q112 180 142 168 L142 180 Q112 192 86 178 Z" fill="#2563eb" opacity="0.85"/>
+  <path d="M88 110 L56 146" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="114" cy="64" r="24" fill="#f4c7a5"/>
+  <path d="M90 60 Q112 30 140 58 Q128 46 112 48 Q98 50 90 60 Z" fill="#1f2937"/>
+  <path d="M136 104 L176 72 L206 48" fill="none" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- racket: handle passes through the hand, head faces the shuttle -->
+  <g transform="translate(210,42) rotate(-40)">
+    <line x1="-18" y1="0" x2="24" y2="0" stroke="#1e3a8a" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="54" cy="0" rx="30" ry="23" fill="#ffffff" fill-opacity="0.4" stroke="#1d4ed8" stroke-width="5"/>
+    <g stroke="#93c5fd" stroke-width="1.5">
+      <line x1="38" y1="-18" x2="38" y2="18"/><line x1="46" y1="-22" x2="46" y2="22"/>
+      <line x1="54" y1="-23" x2="54" y2="23"/><line x1="62" y1="-22" x2="62" y2="22"/>
+      <line x1="70" y1="-18" x2="70" y2="18"/>
+      <line x1="30" y1="-9" x2="82" y2="-9"/><line x1="28" y1="0" x2="84" y2="0"/><line x1="30" y1="9" x2="82" y2="9"/>
+    </g>
+  </g>
+  <!-- hand over the handle -->
+  <circle cx="204" cy="50" r="9" fill="#f4c7a5"/>
+  <!-- shuttlecock right in front of the racket face -->
+  <g transform="translate(318,4) rotate(-16)">
+    <path d="M8 0 L34 -17 L40 0 L34 17 Z" fill="#ffffff" stroke="#2563eb" stroke-width="2.5"/>
+    <path d="M18 -8 L36 -17 M18 0 L38 0 M18 8 L36 17" stroke="#93c5fd" stroke-width="2"/>
+    <circle cx="0" cy="0" r="9" fill="#f97316" stroke="#ffffff" stroke-width="2"/>
+  </g>
+</g>
+
+<!-- ================= 2. Basketball (left-mid) ================= -->
+<g transform="translate(46,310)">
+  <path d="M70 164 L40 212 L58 250" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M106 164 L128 212 L112 250" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="62" cy="258" rx="20" ry="9" fill="#ffffff"/>
+  <ellipse cx="116" cy="258" rx="20" ry="9" fill="#ffffff"/>
+  <path d="M66 84 Q96 68 126 86 L130 166 Q96 180 68 164 Z" fill="#f97316"/>
+  <path d="M82 100 L86 160" stroke="#ffffff" stroke-width="5" opacity="0.7"/>
+  <path d="M68 104 L40 142" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round"/>
+  <!-- right arm down, palm pressing on top of the ball -->
+  <path d="M122 98 L156 140 L166 186" fill="none" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="96" cy="54" r="24" fill="#f4c7a5"/>
+  <path d="M72 48 Q96 20 122 48 Q110 34 96 36 Q82 38 72 48 Z" fill="#1f2937"/>
+  <!-- ball directly under the hand, clear of the legs -->
+  <g transform="translate(170,232)">
+    <circle r="29" fill="#f97316"/>
+    <path d="M-29 0 H29 M0 -29 V29" stroke="#7c2d12" stroke-width="3" fill="none"/>
+    <path d="M-20 -20 Q0 0 20 20 M20 -20 Q0 0 -20 20" stroke="#7c2d12" stroke-width="3" fill="none"/>
+  </g>
+  <!-- palm on top -->
+  <ellipse cx="170" cy="200" rx="15" ry="8" fill="#f4c7a5"/>
+  <!-- bounce arc on the ground -->
+  <path d="M132 286 Q170 302 208 286" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.85"/>
+</g>
+
+<!-- ================= 3. Swimmer + lifebuoy (bottom-left) ================= -->
+<g transform="translate(60,668)">
+  <g fill="#ffffff" opacity="0.9">
+    <circle cx="18" cy="48" r="5"/><circle cx="42" cy="24" r="3"/><circle cx="246" cy="36" r="4"/><circle cx="266" cy="58" r="3"/>
+  </g>
+  <!-- kicking legs behind, half under water -->
+  <path d="M40 112 L14 96 M44 122 L16 122" stroke="#f4c7a5" stroke-width="12" stroke-linecap="round" opacity="0.85"/>
+  <!-- shoulder / upper torso -->
+  <path d="M56 122 Q92 84 138 102 Q150 112 144 128 Q100 142 62 136 Z" fill="#f4c7a5"/>
+  <path d="M66 128 Q104 114 142 126 L140 142 Q100 152 64 140 Z" fill="#1e3a8a" opacity="0.9"/>
+  <!-- head with cap and goggles -->
+  <circle cx="140" cy="78" r="26" fill="#f4c7a5"/>
+  <path d="M114 74 Q140 40 168 72 Q154 58 138 58 Q124 60 114 74 Z" fill="#1e3a8a"/>
+  <rect x="122" y="72" width="40" height="9" rx="4.5" fill="#bfdbfe" opacity="0.95"/>
+  <!-- forward stroke arm -->
+  <path d="M156 108 L224 82" stroke="#f4c7a5" stroke-width="15" stroke-linecap="round"/>
+  <!-- other arm holding the lifebuoy -->
+  <path d="M104 118 L160 112 L208 96" fill="none" stroke="#f4c7a5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- lifebuoy held beside the swimmer -->
+  <g transform="translate(238,86)">
+    <circle r="28" fill="none" stroke="#ffffff" stroke-width="14"/>
+    <circle r="28" fill="none" stroke="#2563eb" stroke-width="14" stroke-dasharray="22 22" transform="rotate(-45)"/>
+  </g>
+  <circle cx="210" cy="96" r="8" fill="#f4c7a5"/>
+  <!-- water line in front -->
+  <path d="M20 144 Q140 118 290 140" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+</g>
+
+<!-- ================= 4. Yoga (top-right) ================= -->
+<g transform="translate(1210,64)">
+  <ellipse cx="162" cy="268" rx="150" ry="10" fill="#1e3a8a" opacity="0.18"/>
+  <rect x="6" y="236" width="310" height="26" rx="13" fill="#1d4ed8"/>
+  <rect x="22" y="242" width="278" height="6" rx="3" fill="#93c5fd" opacity="0.6"/>
+  <!-- legs folded on the mat: knees out, shins along the mat -->
+  <path d="M96 232 Q118 200 142 214 L162 226 L182 214 Q206 200 228 232 Q162 246 96 232 Z" fill="#2563eb"/>
+  <ellipse cx="106" cy="234" rx="14" ry="7" fill="#f4c7a5"/>
+  <ellipse cx="220" cy="234" rx="14" ry="7" fill="#f4c7a5"/>
+  <!-- torso -->
+  <path d="M138 126 Q162 112 190 128 L194 210 Q162 224 134 210 Z" fill="#3b82f6"/>
+  <!-- arms raised -->
+  <path d="M140 136 L108 86 L102 48" fill="none" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M188 136 L220 86 L228 48" fill="none" stroke="#f4c7a5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="102" cy="44" r="8" fill="#f4c7a5"/>
+  <circle cx="228" cy="44" r="8" fill="#f4c7a5"/>
+  <!-- head + bun -->
+  <circle cx="162" cy="90" r="24" fill="#f4c7a5"/>
+  <circle cx="162" cy="60" r="11" fill="#1f2937"/>
+  <path d="M138 86 Q162 58 188 84 Q176 72 162 72 Q148 74 138 86 Z" fill="#1f2937"/>
+  <path d="M40 150 Q162 74 288 150" fill="none" stroke="#ffffff" stroke-width="4" opacity="0.7" stroke-linecap="round"/>
+</g>
+
+<!-- ================= 5. Table tennis (right-mid) ================= -->
+<g transform="translate(1220,376)">
+  <!-- table with perspective top, net and legs -->
+  <polygon points="240,150 420,130 420,154 240,174" fill="#1d4ed8"/>
+  <polygon points="240,150 420,130 420,136 240,156" fill="#60a5fa" opacity="0.7"/>
+  <line x1="330" y1="106" x2="330" y2="166" stroke="#ffffff" stroke-width="4"/>
+  <rect x="330" y="108" width="56" height="26" fill="#ffffff" opacity="0.35"/>
+  <rect x="246" y="172" width="10" height="64" fill="#1e3a8a"/>
+  <rect x="404" y="154" width="10" height="64" fill="#1e3a8a"/>
+  <!-- legs -->
+  <path d="M94 160 L50 226 L74 258" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 160 L174 218 L162 258" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="78" cy="266" rx="20" ry="9" fill="#ffffff"/>
+  <ellipse cx="166" cy="266" rx="20" ry="9" fill="#ffffff"/>
+  <!-- skirt + top -->
+  <path d="M80 160 Q112 148 146 160 L158 190 Q112 202 70 190 Z" fill="#60a5fa"/>
+  <path d="M82 78 Q112 62 142 80 L146 158 Q112 172 82 158 Z" fill="#ffffff" stroke="#bfdbfe" stroke-width="3"/>
+  <!-- head + ponytail -->
+  <circle cx="110" cy="48" r="23" fill="#f4c7a5"/>
+  <path d="M88 44 Q110 18 136 42 Q124 32 110 32 Q98 34 88 44 Z" fill="#1f2937"/>
+  <path d="M134 46 Q148 70 140 92" stroke="#1f2937" stroke-width="9" fill="none" stroke-linecap="round"/>
+  <!-- back arm -->
+  <path d="M140 98 L174 126" stroke="#f4c7a5" stroke-width="13" stroke-linecap="round"/>
+  <!-- front arm reaching toward the table with the paddle -->
+  <path d="M84 100 L148 120" fill="none" stroke="#f4c7a5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(150,120) rotate(-28)">
+    <line x1="-6" y1="0" x2="14" y2="0" stroke="#7c2d12" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="34" cy="0" rx="26" ry="21" fill="#f97316"/>
+    <ellipse cx="34" cy="0" rx="16" ry="12" fill="#fdba74" opacity="0.7"/>
+  </g>
+  <circle cx="154" cy="118" r="8" fill="#f4c7a5"/>
+  <!-- ball just above the paddle, trajectory to the table -->
+  <circle cx="200" cy="86" r="9" fill="#ffffff" stroke="#93c5fd" stroke-width="2"/>
+  <path d="M210 92 Q252 118 292 140" fill="none" stroke="#f97316" stroke-width="3" stroke-dasharray="7 8" stroke-linecap="round"/>
+  <path d="M166 118 L206 118 M172 132 L202 132" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.85"/>
+</g>
+
+<!-- ================= 6. Runner (bottom-right) ================= -->
+<g transform="translate(1140,650)">
+  <path d="M2 88 L56 88 M-8 114 L46 114 M14 140 L64 140" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+  <!-- back leg (trailing) -->
+  <path d="M126 144 L86 176 L96 220" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="98" cy="228" rx="20" ry="9" fill="#ffffff"/>
+  <!-- front leg (driving forward) -->
+  <path d="M138 142 L178 172 L190 214" fill="none" stroke="#1e3a8a" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="196" cy="222" rx="20" ry="9" fill="#ffffff"/>
+  <!-- leaning torso -->
+  <path d="M112 62 Q140 46 164 66 L156 138 Q128 150 106 136 Z" fill="#ffffff" stroke="#bfdbfe" stroke-width="3" transform="rotate(14 134 100)"/>
+  <!-- head -->
+  <circle cx="164" cy="40" r="22" fill="#f4c7a5"/>
+  <path d="M144 34 Q166 10 190 34 Q178 24 164 24 Q152 26 144 34 Z" fill="#1f2937"/>
+  <!-- pumping arms: back arm bent behind, front arm bent forward -->
+  <path d="M124 84 L94 104 L116 122" fill="none" stroke="#f4c7a5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M160 80 L198 88 L206 108" fill="none" stroke="#f4c7a5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="206" cy="112" r="8" fill="#f4c7a5"/>
+</g>
+
+<!-- sparkles -->
+<g fill="#1d4ed8">
+  <path d="M470 120 l5 14 14 5 -14 5 -5 14 -5 -14 -14 -5 14 -5 z"/>
+  <path d="M1130 170 l4 11 11 4 -11 4 -4 11 -4 -11 -11 -4 11 -4 z" opacity="0.8"/>
+</g>
+<g fill="#f97316">
+  <path d="M560 330 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z" opacity="0.9"/>
+</g>
+<g fill="#93c5fd">
+  <path d="M1090 420 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z"/>
+  <path d="M410 470 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z"/>
+</g>
+</svg>
