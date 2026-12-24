@@ -299,12 +299,14 @@
           </div>
           <div class="credit-rule">
             规则：核实未到场一次扣 {{ creditPenalty }} 分；{{ creditLine }} 分及以上自动通过，低于 {{ creditLine }} 分自动驳回；每月自动重置为满分
+            <span class="credit-rule-extra">｜ 开场前 {{ cancelDeadline }} 分钟内不可取消预约（管理员除外）</span>
           </div>
         </div>
 
         <div class="tabs">
           <button :class="{ active: studentTab === 'reserve' }" @click="switchStudentTab('reserve')">预约场地</button>
           <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'my' }" @click="switchStudentTab('my')">我的预约</button>
+          <button v-if="currentUser.role === 'student'" :class="{ active: studentTab === 'assistant' }" @click="switchStudentTab('assistant')">🤖 助手预约</button>
         </div>
 
         <!-- 预约页面 -->
@@ -322,14 +324,48 @@
               </select>
             </div>
             <button @click="loadTimeSlots" class="btn-primary">查询</button>
+            <div class="view-toggle">
+              <button :class="{ active: !showCalendar }" @click="showCalendar = false">列表视图</button>
+              <button :class="{ active: showCalendar }" @click="showCalendar = true">日历视图</button>
+            </div>
           </div>
 
-          <div class="time-slots-grid">
+          <!-- 日历视图：场地 × 时段 网格，一眼看出空/满 -->
+          <div v-if="showCalendar" class="calendar-view">
+            <table class="calendar-table" v-if="calendarTimeCols.length">
+              <thead>
+                <tr>
+                  <th class="cal-venue-col">场地 \ 时段</th>
+                  <th v-for="t in calendarTimeCols" :key="t">{{ t }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in calendarRows" :key="row.venue_name">
+                  <td class="cal-venue-col">{{ row.venue_name }}</td>
+                  <td v-for="t in calendarTimeCols" :key="t"
+                      class="cal-cell"
+                      :class="calendarCellClass(calendarCell(row, t))"
+                      :title="calendarCell(row, t) ? (calendarCell(row, t).available > 0 ? '点击预约' : '已约满，可在列表中加入候补') : '无此时段'"
+                      @click="calendarCellClick(calendarCell(row, t))">
+                    <template v-if="calendarCell(row, t)">
+                      <span class="cal-avail">{{ calendarCell(row, t).available > 0 ? calendarCell(row, t).available + ' 余' : '满' }}</span>
+                      <span v-if="calendarCell(row, t).waitlist_count > 0" class="cal-wait">候{{ calendarCell(row, t).waitlist_count }}</span>
+                    </template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="empty-state">该日期暂无时段，请选择其他日期</div>
+            <p class="calendar-hint">绿色=名额充足，黄色=名额紧张，红色=已约满（可在「列表视图」加入候补）；点击空格直接预约。</p>
+          </div>
+
+          <div v-if="!showCalendar" class="time-slots-grid">
             <div v-for="slot in availableSlots" :key="slot.id" class="time-slot-card" :class="{ disabled: slot.available <= 0 }">
               <div class="slot-header">
                 <span class="venue-name">{{ slot.venue_name }}</span>
                 <span class="availability" :class="{ full: slot.available <= 0 }">
                   剩余 {{ slot.available }}/{{ slot.capacity }}
+                  <span v-if="slot.waitlist_count > 0" class="waitlist-badge">候补 {{ slot.waitlist_count }}</span>
                 </span>
               </div>
               <div class="slot-body">
@@ -339,18 +375,54 @@
               <div class="slot-footer">
                 <button v-if="slot.available > 0 && currentUser.role !== 'guest'" @click="openReserveModal(slot)" class="btn-book">预约</button>
                 <span v-else-if="slot.available > 0 && currentUser.role === 'guest'" class="text-disabled">登录后可预约</span>
+                <template v-else-if="currentUser.role === 'student'">
+                  <span v-if="waitlistedSlotIds.includes(slot.id)" class="text-disabled">已在候补队列</span>
+                  <button v-else @click="joinWaitlist(slot)" class="btn-waitlist">加入候补</button>
+                </template>
                 <span v-else class="text-disabled">已约满</span>
               </div>
             </div>
           </div>
 
-          <div v-if="availableSlots.length === 0" class="empty-state">
+          <div v-if="!showCalendar && availableSlots.length === 0" class="empty-state">
             暂无可用时间段，请选择其他日期或场地
+          </div>
+        </div>
+
+        <!-- 助手预约页面 -->
+        <div v-if="studentTab === 'assistant'" class="assistant-section">
+          <h3>🤖 自然语言预约助手</h3>
+          <p class="assistant-hint">用一句话描述需求，例如：「明天晚上7点羽毛球」「后天下午3点篮球」「周五上午10点瑜伽」。助手会解析场地/日期/时段并列出可预约的候选时段，由您确认后再提交。</p>
+          <div class="assistant-input-row">
+            <input v-model="assistantText" class="assistant-input" placeholder="例如：明天晚上7点羽毛球" @keyup.enter="runAssistant">
+            <button class="btn-primary" :disabled="assistantLoading" @click="runAssistant">{{ assistantLoading ? '解析中...' : '解析' }}</button>
+          </div>
+          <div v-if="assistantReply" class="assistant-reply">{{ assistantReply }}</div>
+          <div v-if="assistantCandidates.length" class="assistant-candidates">
+            <div v-for="c in assistantCandidates" :key="c.id" class="assistant-card" :class="{ full: c.available <= 0 }">
+              <div class="assistant-card-main">
+                <strong>{{ c.venue_name }}</strong>
+                <span>{{ c.date }} {{ c.time_slot }}</span>
+                <span class="availability" :class="{ full: c.available <= 0 }">剩余 {{ c.available }}/{{ c.capacity }}</span>
+              </div>
+              <button v-if="c.available > 0" class="btn-book" @click="reserveCandidate(c)">预约这个</button>
+              <span v-else class="text-disabled">已约满</span>
+            </div>
           </div>
         </div>
 
         <!-- 我的预约页面 -->
         <div v-if="studentTab === 'my'" class="my-reservations">
+          <div v-if="myWaitlist.some(w => w.status === 'waiting')" class="waitlist-section">
+            <h3>🕒 我的候补队列</h3>
+            <div v-for="w in myWaitlist.filter(x => x.status === 'waiting')" :key="w.id" class="waitlist-card">
+              <div>
+                <strong>{{ w.venue_name }}</strong>　{{ w.date }} {{ w.time_slot }}
+                <span class="waitlist-pos">排在第 {{ w.position }} 位</span>
+              </div>
+              <button @click="leaveWaitlist(w)" class="btn-warning btn-small">退出候补</button>
+            </div>
+          </div>
           <div v-if="myReservations.length === 0" class="empty-state">
             暂无预约记录
           </div>
@@ -385,7 +457,7 @@
                 <button v-if="!r.checked_in_at" @click="checkIn(r.id)" class="btn-primary">入场核验</button>
                 <button v-else-if="!r.checked_out_at" @click="checkOut(r.id)" class="btn-success">离场核验</button>
                 <span v-else class="checkout-complete">✅ 核验完成</span>
-                <button @click="cancelMyReservation(r.id)" class="btn-danger">取消预约</button>
+                <button @click="cancelMyReservation(r.id)" class="btn-danger" :title="'开场前 ' + cancelDeadline + ' 分钟内不可取消'">取消预约</button>
               </div>
             </div>
           </div>

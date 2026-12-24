@@ -52,7 +52,7 @@ npm run check      # 终端 2：质量门禁（组件自校验 → 敏感扫描 
 npm run smoke      # 仅跑冒烟测试
 ```
 
-各测试位于 `tests/` 目录，可单独运行：`node tests/test-smoke.js`、`node tests/test-contract.js`、`node tests/test-register.js`、`node tests/test-session-check3.js`、`node tests/test-health.js`；`node tests/test-checkout-chain.js` 含 130 秒真实等待，单独手动运行。
+各测试位于 `tests/` 目录，可单独运行：`node tests/test-smoke.js`、`node tests/test-contract.js`、`node tests/test-register.js`、`node tests/test-session-check3.js`、`node tests/test-health.js`、`node tests/test-enhancements.js`（禁退/时段冲突/候补递补/预约助手）；`node tests/test-checkout-chain.js` 含 130 秒真实等待，单独手动运行。
 
 全端下线：登录后点击「下线所有设备」按钮（或 `POST /api/logout-all`，携带本人 token），可撤销该账号名下全部会话（换设备或怀疑泄露时使用）。
 

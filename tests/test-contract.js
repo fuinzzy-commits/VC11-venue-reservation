@@ -34,6 +34,7 @@ const check = (id, ok, desc, extra) => {
   // 准备：student1 登录取得会话（约定：token 由登录响应返回）
   let res = await api('POST', '/api/login', { username: 'student1', password: '123456' });
   const token = res.json.token;
+  const myId = res.json.user ? res.json.user.id : null;
 
   // C1 失败种类在约定之内：401 无 token（约定第 1 行失败表）
   res = await api('POST', '/api/reservations/1/checkin', {});
@@ -52,7 +53,8 @@ const check = (id, ok, desc, extra) => {
   // C4~C6 契约字段核验：造一个"开场于 10 分钟前"的短时段，走真实预约后由管理员代核验
   // （约定：管理员代核验跳过定位；预约接口要求时段未结束，开场 10 分钟前满足 30 分钟入场窗口）
   const fs = require('fs');
-  const d = JSON.parse(fs.readFileSync('data.json', 'utf8'));
+  const originalRaw = fs.readFileSync('data.json', 'utf8');
+  const d = JSON.parse(originalRaw);
   const admin = await api('POST', '/api/login', { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' });
   const fmt = n => String(n).padStart(2, '0');
   const now = new Date();
@@ -61,6 +63,23 @@ const check = (id, ok, desc, extra) => {
   const slotId = Date.now();
   // 幂等清理：移除上一轮残留的同键时段（venue/date/time_slot 相同会让预约被判重复）
   d.timeSlots = d.timeSlots.filter(s => !(s.venue_id === 1 && s.date === date && s.time_slot === slotStr));
+  // 幂等清理：移除本人历史上契约测试合成的、与本次时段重叠的非整点预约（否则会被跨场地时段冲突校验拦截）
+  const STD_TIMES = new Set(['08:00-09:00','09:00-10:00','10:00-11:00','14:00-15:00','15:00-16:00','16:00-17:00','17:00-18:00','18:00-19:00','19:00-20:00','20:00-21:00']);
+  const slotById = new Map(d.timeSlots.map(s => [s.id, s]));
+  const testSlotIds = new Set();
+  for (const r of d.reservations) {
+    if (r.user_id !== myId || !['pending', 'approved', 'confirmed'].includes(r.status)) continue;
+    const s = slotById.get(r.time_slot_id);
+    if (!s || s.date !== date || STD_TIMES.has(s.time_slot)) continue;
+    const [cs, ce] = slotStr.split('-');
+    const [ss, se] = s.time_slot.split('-');
+    if (ss < ce && cs < se) testSlotIds.add(s.id);
+  }
+  if (testSlotIds.size) {
+    d.reservations = d.reservations.filter(r => !testSlotIds.has(r.time_slot_id));
+    d.timeSlots = d.timeSlots.filter(s => !testSlotIds.has(s.id));
+    d.timeSlots = d.timeSlots.filter(s => !(s.venue_id === 1 && s.date === date && s.time_slot === slotStr));
+  }
   d.timeSlots.push({ id: slotId, venue_id: 1, date, time_slot: slotStr, capacity: 4, price: 20 });
   fs.writeFileSync('data.json', JSON.stringify(d, null, 2));
   res = await api('POST', '/api/reservations', { venue_id: 1, date, time_slot: slotStr }, token);
@@ -82,6 +101,9 @@ const check = (id, ok, desc, extra) => {
     check(6, res.status === 400 && res.json.error === '该预约已核验入场，请勿重复操作',
       '重复入场 → 400，error=约定原文');
   }
+
+  // 恢复原始数据文件，避免测试残留影响后续套件与下一次运行
+  fs.writeFileSync('data.json', originalRaw);
 
   console.log('━'.repeat(56));
   console.log(`  契约测试结论：通过 ${pass}，失败 ${fail}`);

@@ -24,11 +24,28 @@ createApp({
     const availableSlots = ref([]);
     const myReservations = ref([]);
 
+    // 日历视图（场地 × 时段网格）
+    const showCalendar = ref(false);
+    const calendarSlots = ref([]);
+
+    // 候补队列
+    const myWaitlist = ref([]);
+    const waitlistedSlotIds = computed(() =>
+      myWaitlist.value.filter(w => w.status === 'waiting').map(w => w.time_slot_id)
+    );
+
+    // 自然语言预约助手
+    const assistantText = ref('');
+    const assistantReply = ref('');
+    const assistantCandidates = ref([]);
+    const assistantLoading = ref(false);
+
     // 信誉分
     const creditMax = ref(10);
     const creditLine = ref(6);
     const creditPenalty = ref(2);      // 未到场扣分
     const creditOvertime = ref(1);     // 超时使用扣分
+    const cancelDeadline = ref(60);     // 开场前多少分钟禁退
     const studentCredit = ref(10);
 
     // 预约弹窗
@@ -260,6 +277,38 @@ createApp({
         return res.json();
       },
 
+      async joinWaitlist(slotId) {
+        const res = await fetch(`/api/time-slots/${slotId}/waitlist`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async cancelWaitlist(id) {
+        const res = await fetch(`/api/waitlist/${id}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({})
+        });
+        return res.json();
+      },
+
+      async getMyWaitlist() {
+        const res = await fetch('/api/waitlist/my', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async assistantParse(text) {
+        const res = await fetch('/api/assistant/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ text })
+        });
+        return res.json();
+      },
+
       async logoutAllDevices() {
         const res = await fetch("/api/logout-all", {
           method: "POST",
@@ -476,6 +525,7 @@ createApp({
       if (currentUser.value.role === 'student') {
         showAllReservations.value = false;
         await loadMyReservations();
+        await loadMyWaitlist();
         await loadTimeSlots();
       } else {
         // 管理员登录后直接展开待审批列表，无需再点一次
@@ -497,6 +547,35 @@ createApp({
       if (result.success) {
         availableSlots.value = result.slots;
       }
+      // 日历视图需要该日期全部场地时段（忽略场地筛选）
+      const calResult = await api.getTimeSlots({ date: filterDate.value });
+      if (calResult.success) calendarSlots.value = calResult.slots;
+    };
+
+    // 日历视图：列 = 当天存在的时段，行 = 场地
+    const calendarTimeCols = computed(() => {
+      const set = new Set(calendarSlots.value.map(s => s.time_slot));
+      return [...set].sort();
+    });
+    const calendarRows = computed(() => {
+      const map = new Map();
+      calendarSlots.value.forEach(s => {
+        if (!map.has(s.venue_name)) map.set(s.venue_name, { venue_name: s.venue_name, venue_id: s.venue_id, cells: {} });
+        map.get(s.venue_name).cells[s.time_slot] = s;
+      });
+      return [...map.values()].sort((a, b) => a.venue_id - b.venue_id);
+    });
+    const calendarCell = (row, timeLabel) => row.cells[timeLabel] || null;
+    const calendarCellClass = (cell) => {
+      if (!cell) return 'cal-empty';
+      const ratio = cell.capacity > 0 ? cell.available / cell.capacity : 0;
+      if (cell.available <= 0) return 'cal-full';
+      if (ratio <= 0.34) return 'cal-tight';
+      return 'cal-open';
+    };
+    const calendarCellClick = (cell) => {
+      if (!cell || currentUser.value.role === 'guest' || cell.available <= 0) return;
+      openReserveModal(cell);
     };
 
     // 学生：切换标签页（切换时拉取最新数据，保证审批状态及时回流）
@@ -505,7 +584,8 @@ createApp({
       if (!currentUser.value) return;
       if (tab === 'my') {
         await loadMyReservations();
-      } else {
+        await loadMyWaitlist();
+      } else if (tab === 'reserve') {
         await loadTimeSlots();
       }
     };
@@ -521,6 +601,66 @@ createApp({
         if (typeof result.credit_line === 'number') creditLine.value = result.credit_line;
         if (typeof result.credit_penalty === 'number') creditPenalty.value = result.credit_penalty;
       }
+    };
+
+    // 学生：加载我的候补
+    const loadMyWaitlist = async () => {
+      if (!currentUser.value || currentUser.value.role !== 'student') return;
+      const res = await api.getMyWaitlist();
+      if (res.success) myWaitlist.value = res.waitlist;
+    };
+
+    // 学生：加入候补队列
+    const joinWaitlist = async (slot) => {
+      const res = await api.joinWaitlist(slot.id);
+      if (res.success) {
+        alert(res.message || '已加入候补队列');
+        await loadTimeSlots();
+        await loadMyWaitlist();
+        await loadNotifications();
+      } else {
+        alert('加入候补失败：' + res.error);
+      }
+    };
+
+    // 学生：退出候补队列
+    const leaveWaitlist = async (w) => {
+      if (!confirm('确定要退出该时间段的候补队列吗？')) return;
+      const res = await api.cancelWaitlist(w.id);
+      if (res.success) {
+        alert('已退出候补队列');
+        await loadMyWaitlist();
+        await loadTimeSlots();
+      } else {
+        alert('取消失败：' + res.error);
+      }
+    };
+
+    // 学生：自然语言预约解析
+    const runAssistant = async () => {
+      const text = (assistantText.value || '').trim();
+      if (!text) { assistantReply.value = '请先输入一句话，例如「明天晚上7点羽毛球」'; return; }
+      assistantLoading.value = true;
+      try {
+        const res = await api.assistantParse(text);
+        if (res.success) {
+          assistantReply.value = res.reply || '';
+          assistantCandidates.value = (res.parsed && res.parsed.candidates) || [];
+        } else {
+          assistantReply.value = res.error || '解析失败';
+          assistantCandidates.value = [];
+        }
+      } catch (e) {
+        assistantReply.value = '网络错误，请重试';
+        assistantCandidates.value = [];
+      } finally {
+        assistantLoading.value = false;
+      }
+    };
+
+    const reserveCandidate = (c) => {
+      if (!c || c.available <= 0) return;
+      openReserveModal(c);
     };
 
     // 学生：打开预约弹窗
@@ -578,6 +718,8 @@ createApp({
       if (result.success) {
         alert(isPending ? '申请已撤销' : '预约已取消');
         await loadMyReservations();
+        await loadMyWaitlist();
+        await loadTimeSlots();
         await loadNotifications();
       } else {
         alert('取消失败：' + result.error);
@@ -1030,7 +1172,9 @@ createApp({
         reservation_rejected: '🚫',
         reservation_cancelled: '❌',
         upcoming: '⏰',
-        system: '📢'
+        system: '📢',
+        waitlist_joined: '🕒',
+        waitlist_promoted: '🎉'
       };
       return icons[type] || '🔔';
     };
@@ -1134,6 +1278,7 @@ createApp({
       creditLine,
       creditPenalty,
       creditOvertime,
+      cancelDeadline,
 
       // 学生
       studentTab,
@@ -1152,6 +1297,23 @@ createApp({
       checkIn,
       checkOut,
       loadTimeSlots,
+      showCalendar,
+      calendarTimeCols,
+      calendarRows,
+      calendarCell,
+      calendarCellClass,
+      calendarCellClick,
+      myWaitlist,
+      waitlistedSlotIds,
+      loadMyWaitlist,
+      joinWaitlist,
+      leaveWaitlist,
+      assistantText,
+      assistantReply,
+      assistantCandidates,
+      assistantLoading,
+      runAssistant,
+      reserveCandidate,
 
       // 管理员
       showAllReservations,

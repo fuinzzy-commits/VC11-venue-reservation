@@ -100,3 +100,38 @@ Authorization: Bearer <token>
 失败：未携带/无效 token → `401 { "error": "未登录或会话已过期，请重新登录" }`。
 
 效果约定：调用后该用户任一旧 token 访问需身份接口必须得到 401。
+
+
+## 取消时限（实验七问题修复：课件 17.3 必做项「开场前 1 小时禁退」）
+
+`POST /api/reservations/:id/cancel`（学生本人）：
+
+- 已通过（approved/confirmed）的预约，距时段开场不足 **60 分钟**时拒绝取消，此时学生只能到场使用或由管理员处理。
+- 返回 `400 { "error": "距开场不足 60 分钟，无法取消预约（开场前 60 分钟以上才可取消）" }`。
+- 待审批（pending）的申请可随时撤销；管理员代取消（`POST /api/admin/reservations/:id/cancel`）不受该时限限制。
+- 取消成功后若该时段有候补队列，系统按排队顺序自动递补并写入通知。
+
+## 候补队列（满员候补 + 自动递补）
+
+| 接口 | 身份 | 说明 |
+|---|---|---|
+| `POST /api/time-slots/:id/waitlist` | 学生会话 | 仅在该时段已约满时允许；成功返回 `{ success:true, position, waitlist_id, message }`；未满 `400 该时间段尚有名额，请直接预约`；已在队列 `400 您已在该时间段的候补队列中` |
+| `GET /api/waitlist/my` | 会话 | 返回本人候补记录（含 venue_name/date/time_slot/position/status） |
+| `POST /api/waitlist/:id/cancel` | 本人会话 | 退出候补；非本人 `403`；已结束 `400` |
+
+递补规则：取消预约释放名额后，按加入候补时间先后把排在最前的候补者自动转为 `approved` 预约并通知（`waitlist_promoted`）；若候补者信誉分不足或与已有预约时间冲突，则标记为 `expired` 并顺延给下一位。
+
+## 时段冲突校验
+
+`POST /api/reservations` 新增：同一学生在同一日期已有 `pending/approved/confirmed` 预约且时间区间与本次重叠（跨场地同样生效）时返回
+`400 { "error": "该时段与您已有的预约冲突：「场地名」YYYY-MM-DD HH:MM-HH:MM" }`。
+
+## 自然语言预约助手
+
+`POST /api/assistant/parse`（会话必填，未登录 401）
+
+请求：`{ "text": "明天晚上7点羽毛球" }`
+
+响应：`{ "success": true, "parsed": { raw, venue_id, venue_name, date, time_slot, candidates:[{ id, venue_id, venue_name, date, time_slot, capacity, available, waitlist_count }], reply }, "reply": "..." }`
+
+说明：本地规则解析（场地关键词 / 今天明天后天、周几、M月D日 / 上下午与点分），不直接下单；前端将候选时段交用户确认后再调用 `POST /api/reservations`。`.

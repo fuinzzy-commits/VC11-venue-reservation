@@ -220,7 +220,8 @@ const defaultData = {
   ],
   timeSlots: [],
   reservations: [],
-  notifications: []
+  notifications: [],
+  waitlist: []
 };
 
 // 加载数据（每次请求都重新加载，确保数据最新；users 来自 SQLite）
@@ -231,6 +232,7 @@ function loadData() {
       data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
       // 兼容旧版本数据文件：补齐新增字段
       if (!data.notifications) data.notifications = [];
+      if (!Array.isArray(data.waitlist)) data.waitlist = [];
       if (Array.isArray(data.venues)) {
         data.venues.forEach(v => {
           if (v.latitude === undefined) v.latitude = null;
@@ -268,7 +270,9 @@ const NOTIFY = {
   SYSTEM: 'system',                   // 系统公告
   CHECKIN: 'checkin',                 // 入场核验
   CHECKOUT: 'checkout',               // 离场核验
-  OVERTIME_PENALTY: 'overtime_penalty' // 超时扣分
+  OVERTIME_PENALTY: 'overtime_penalty', // 超时扣分
+  WAITLIST_JOINED: 'waitlist_joined',   // 已加入候补队列
+  WAITLIST_PROMOTED: 'waitlist_promoted' // 候补自动递补成功
 };
 
 // 生成通知（userId 传 null 表示广播给所有用户）
@@ -359,6 +363,21 @@ const CREDIT_AUTO_APPROVE_LINE = 6;    // 低于该分数自动驳回，否则�
 const CREDIT_NO_SHOW_PENALTY = 2;      // 一次未到场扣分
 const CREDIT_OVERTIME_PENALTY = 1;     // 一次超时使用扣分
 const MAX_ACCOUNTS_PER_STUDENT_ID = 2; // 同一学号最多注册账号数
+const CANCEL_DEADLINE_MINUTES = 60;    // 开场前 1 小时内不可取消预约（管理员代操作除外）
+
+// 解析时段的开始/结束时刻（按本地时区，与核验/提醒的时间判定一致）
+function slotStartTime(slot) {
+  return new Date(`${slot.date}T${slot.time_slot.split('-')[0]}:00`);
+}
+function slotEndTime(slot) {
+  return new Date(`${slot.date}T${slot.time_slot.split('-')[1]}:00`);
+}
+// HH:MM-HH:MM 两个时间区间是否重叠（字符串比较即可，格式固定为零填充）
+function timeRangeOverlap(a, b) {
+  const [aS, aE] = String(a).split('-');
+  const [bS, bE] = String(b).split('-');
+  return Boolean(aS && aE && bS && bE && aS < bE && bS < aE);
+}
 
 function currentMonthKey() {
   return localDateStr().slice(0, 7); // YYYY-MM（按本地时区，东八区月末当日切换）
@@ -822,13 +841,15 @@ app.get('/api/time-slots', (req, res) => {
       ).length;
 
       const venue = data.venues.find(v => v.id === slot.venue_id);
+      const waitlistCount = (data.waitlist || []).filter(w => w.time_slot_id === slot.id && w.status === 'waiting').length;
 
       return {
         ...slot,
         venue_name: venue ? venue.name : '未知场地',
         capacity: slot.capacity,
         available: slot.capacity - bookedCount,
-        pending_count: pendingCount
+        pending_count: pendingCount,
+        waitlist_count: waitlistCount
       };
     });
 
@@ -943,6 +964,19 @@ app.post('/api/reservations', (req, res) => {
       });
     }
 
+    // 时段冲突检测：同一时间不能同时占用两个场地（跨场地时间区间重叠拦截）
+    const myActiveSlots = data.reservations
+      .filter(r => r.user_id == user_id && ['pending', 'approved', 'confirmed'].includes(r.status))
+      .map(r => ({ r, slot: data.timeSlots.find(t => t.id === r.time_slot_id) }))
+      .filter(x => x.slot && x.slot.date === timeSlot.date);
+    const conflict = myActiveSlots.find(x => timeRangeOverlap(x.slot.time_slot, timeSlot.time_slot));
+    if (conflict) {
+      const conflictVenue = data.venues.find(v => v.id === conflict.slot.venue_id);
+      return res.status(400).json({
+        error: `该时段与您已有的预约冲突：「${conflictVenue ? conflictVenue.name : '其他场地'}」${conflict.slot.date} ${conflict.slot.time_slot}`
+      });
+    }
+
     // 信誉分月度重置
     ensureMonthlyCreditReset(data);
 
@@ -1015,6 +1049,302 @@ app.post('/api/reservations', (req, res) => {
   }
 });
 
+
+// ============ 候补队列（满员候补 + 名额释放自动递补） ============
+
+// 某时段已占用名额数（已通过 + 历史 confirmed）
+function slotBookedCount(data, timeSlotId) {
+  return data.reservations.filter(r =>
+    r.time_slot_id === timeSlotId && (r.status === 'approved' || r.status === 'confirmed')
+  ).length;
+}
+
+function slotWaitlistQueue(data, timeSlotId) {
+  return (data.waitlist || [])
+    .filter(w => w.time_slot_id === timeSlotId && w.status === 'waiting')
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+}
+
+// 名额释放后自动递补：按排队先后把最前面的候补者转为「已通过」预约并通知
+// 信誉分不足或与其他预约时间冲突的候补者标记 expired 并顺延给下一位
+function promoteWaitlist(data, timeSlotId) {
+  if (!Array.isArray(data.waitlist)) data.waitlist = [];
+  const slot = data.timeSlots.find(t => t.id === timeSlotId);
+  if (!slot) return null;
+  let promoted = null;
+  for (const w of slotWaitlistQueue(data, timeSlotId)) {
+    if (slotBookedCount(data, slot.id) >= slot.capacity) break;
+    const user = data.users.find(u => u.id === w.user_id);
+    const nowIso = new Date().toISOString();
+    if (!user) { w.status = 'expired'; w.expired_reason = '用户不存在'; continue; }
+    const credit = typeof user.credit === 'number' ? user.credit : CREDIT_MAX;
+    if (credit < CREDIT_AUTO_APPROVE_LINE) {
+      w.status = 'expired';
+      w.expired_reason = `信誉分不足（当前 ${credit} 分，低于 ${CREDIT_AUTO_APPROVE_LINE} 分）`;
+      continue;
+    }
+    const conflict = data.reservations.find(r => {
+      if (r.user_id !== w.user_id || !['pending', 'approved', 'confirmed'].includes(r.status)) return false;
+      const s = data.timeSlots.find(t => t.id === r.time_slot_id);
+      return s && s.date === slot.date && timeRangeOverlap(s.time_slot, slot.time_slot);
+    });
+    if (conflict) {
+      w.status = 'expired';
+      w.expired_reason = '该时段与已有预约冲突';
+      continue;
+    }
+    const venue = data.venues.find(v => v.id === slot.venue_id);
+    const newReservation = {
+      id: Date.now() + Math.random(),
+      user_id: w.user_id,
+      venue_id: slot.venue_id,
+      time_slot_id: slot.id,
+      status: 'approved',
+      auto_decided: true,
+      credit_at_decision: credit,
+      remark: '（候补递补）',
+      created_at: nowIso,
+      approved_at: nowIso,
+      checked_in_at: null,
+      checked_out_at: null,
+      overtime_penalty: false,
+      from_waitlist: true
+    };
+    data.reservations.push(newReservation);
+    w.status = 'promoted';
+    w.promoted_at = nowIso;
+    w.reservation_id = newReservation.id;
+    createNotification(
+      data,
+      w.user_id,
+      NOTIFY.WAITLIST_PROMOTED,
+      '候补递补成功',
+      `您候补的「${venue ? venue.name : '场地'}」${slot.date} ${slot.time_slot} 有同学取消，已自动为您转为已通过预约，请准时到场。`
+    );
+    promoted = w;
+  }
+  return promoted;
+}
+
+// 学生：加入候补队列（仅在该时段已约满时可用）
+app.post('/api/time-slots/:id/waitlist', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    if (!Array.isArray(data.waitlist)) data.waitlist = [];
+    const slotId = parseFloat(req.params.id);
+    const slot = data.timeSlots.find(t => t.id === slotId);
+    if (!slot) return res.status(404).json({ error: '时间段不存在' });
+    if (slotEndTime(slot) <= new Date()) return res.status(400).json({ error: '该时间段已结束，无法候补' });
+    if (slotBookedCount(data, slot.id) < slot.capacity) {
+      return res.status(400).json({ error: '该时间段尚有名额，请直接预约' });
+    }
+    const holding = data.reservations.find(r =>
+      r.user_id === sessionUser.id && r.time_slot_id === slot.id &&
+      ['pending', 'approved', 'confirmed'].includes(r.status)
+    );
+    if (holding) return res.status(400).json({ error: '您已预约了该时间段，无需候补' });
+    const existing = data.waitlist.find(w =>
+      w.user_id === sessionUser.id && w.time_slot_id === slot.id && w.status === 'waiting'
+    );
+    if (existing) return res.status(400).json({ error: '您已在该时间段的候补队列中' });
+
+    const nowIso = new Date().toISOString();
+    const entry = {
+      id: Date.now() + Math.random(),
+      user_id: sessionUser.id,
+      time_slot_id: slot.id,
+      venue_id: slot.venue_id,
+      status: 'waiting',
+      created_at: nowIso
+    };
+    data.waitlist.push(entry);
+    const position = slotWaitlistQueue(data, slot.id).findIndex(w => w.id === entry.id) + 1;
+    const venue = data.venues.find(v => v.id === slot.venue_id);
+    createNotification(
+      data,
+      sessionUser.id,
+      NOTIFY.WAITLIST_JOINED,
+      '已加入候补队列',
+      `您已加入「${venue ? venue.name : '场地'}」${slot.date} ${slot.time_slot} 的候补队列，当前排在第 ${position} 位；有人取消时系统将自动递补。`
+    );
+    saveData(data);
+    res.json({ success: true, position, waitlist_id: entry.id, message: `已加入候补队列，当前排在第 ${position} 位` });
+  } catch (error) {
+    console.error('[加入候补] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生：取消自己的候补记录
+app.post('/api/waitlist/:id/cancel', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    const id = parseFloat(req.params.id);
+    const item = (data.waitlist || []).find(w => w.id === id);
+    if (!item) return res.status(404).json({ error: '候补记录不存在' });
+    if (item.user_id !== sessionUser.id) return res.status(403).json({ error: '无权限取消该候补记录' });
+    if (item.status !== 'waiting') return res.status(400).json({ error: '该候补记录已结束，无法取消' });
+    item.status = 'cancelled';
+    item.cancelled_at = new Date().toISOString();
+    saveData(data);
+    res.json({ success: true, message: '已退出候补队列' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 学生：我的候补列表（含排队位置）
+app.get('/api/waitlist/my', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    const list = (data.waitlist || [])
+      .filter(w => w.user_id === sessionUser.id)
+      .map(w => {
+        const slot = data.timeSlots.find(t => t.id === w.time_slot_id);
+        const venue = data.venues.find(v => v.id === w.venue_id);
+        const position = w.status === 'waiting'
+          ? slotWaitlistQueue(data, w.time_slot_id).findIndex(x => x.id === w.id) + 1
+          : null;
+        return {
+          ...w,
+          venue_name: venue ? venue.name : '未知场地',
+          date: slot ? slot.date : '',
+          time_slot: slot ? slot.time_slot : '',
+          position
+        };
+      })
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    res.json({ success: true, waitlist: list });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============ 自然语言预约助手（本地规则解析，启用了 .env 的 AI 接口时可扩展） ============
+// 从一句中文话里解析出 场地 / 日期 / 时段，返回可预约的候选时段（不直接下单，由用户确认）
+function slotAvailableCount(data, slot) {
+  return slot.capacity - slotBookedCount(data, slot.id);
+}
+
+function parseReserveIntentLocal(text, data) {
+  const raw = String(text || '').trim();
+  const out = { raw, venue_id: null, venue_name: null, date: null, time_slot: null, candidates: [], reply: '' };
+  if (!raw) { out.reply = '请描述想预约的场地和时间，例如「明天晚上7点羽毛球」'; return out; }
+  const p2 = n => String(n).padStart(2, '0');
+  const toStr = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const base = new Date(); base.setHours(0, 0, 0, 0);
+
+  // 1) 场地
+  const venues = data.venues || [];
+  let venue = venues.find(v => raw.includes(v.name));
+  if (!venue) {
+    const kwMap = ['羽毛球', '游泳', '瑜伽', '篮球', '乒乓'];
+    const kw = kwMap.find(k => raw.includes(k));
+    if (kw) venue = venues.find(v => v.name.includes(kw));
+  }
+  if (venue) { out.venue_id = venue.id; out.venue_name = venue.name; }
+
+  // 2) 日期
+  let date = null;
+  const ymd = raw.match(/(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})/);
+  if (ymd) date = `${ymd[1]}-${p2(ymd[2])}-${p2(ymd[3])}`;
+  if (!date) {
+    const md = raw.match(/(\d{1,2})月(\d{1,2})[日号]?/);
+    if (md) date = `${base.getFullYear()}-${p2(md[1])}-${p2(md[2])}`;
+  }
+  if (!date) {
+    if (/后天/.test(raw)) { const d = new Date(base); d.setDate(d.getDate() + 2); date = toStr(d); }
+    else if (/明天|明早|明晚|明日/.test(raw)) { const d = new Date(base); d.setDate(d.getDate() + 1); date = toStr(d); }
+    else if (/今天|今晚|今日/.test(raw)) date = toStr(base);
+  }
+  if (!date) {
+    const wd = raw.match(/(下周)?(?:周|星期)([一二三四五六日天])/);
+    if (wd) {
+      const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+      const target = map[wd[2]];
+      let add = (target - base.getDay() + 7) % 7;
+      if (add === 0) add = 7;
+      if (wd[1]) add += 7;
+      const d = new Date(base); d.setDate(d.getDate() + add); date = toStr(d);
+    }
+  }
+  if (!date) date = toStr(base); // 未说日期时默认今天
+  out.date = date;
+
+  // 3) 时间
+  let desiredHour = null;
+  const hm = raw.match(/(\d{1,2})\s*[点:：]\s*(\d{1,2})?/);
+  if (hm && !/^\d{4}[-/年]/.test(raw.slice(Math.max(0, raw.indexOf(hm[0]))))) {
+    let h = parseInt(hm[1], 10);
+    if (h >= 0 && h <= 23) {
+      const isPM = /(下午|晚上|傍晚|今晚|明晚|晚)/.test(raw);
+      const isAM = /(上午|早上|早晨|早)/.test(raw);
+      if (isPM && h < 12) h += 12;
+      if (isAM && h === 12) h = 0;
+      desiredHour = h;
+    }
+  }
+
+  // 4) 在当天时段中筛选
+  const now = new Date();
+  const pool = data.timeSlots.filter(s =>
+    s.date === date &&
+    (!venue || s.venue_id === venue.id) &&
+    slotEndTime(s) > now &&
+    (desiredHour === null || parseInt(s.time_slot.split(':')[0], 10) === desiredHour)
+  );
+  const withInfo = pool.map(s => {
+    const v = data.venues.find(x => x.id === s.venue_id);
+    return {
+      id: s.id, venue_id: s.venue_id, venue_name: v ? v.name : '未知场地',
+      date: s.date, time_slot: s.time_slot, capacity: s.capacity,
+      available: slotAvailableCount(data, s),
+      waitlist_count: slotWaitlistCount(data, s.id)
+    };
+  }).sort((a, b) => a.venue_id - b.venue_id || a.time_slot.localeCompare(b.time_slot));
+
+  // 优先给出有空位的候选
+  const open = withInfo.filter(s => s.available > 0);
+  out.candidates = (open.length ? open : withInfo).slice(0, 6);
+  if (out.candidates.length === 1) {
+    out.time_slot = out.candidates[0].time_slot;
+    if (!out.venue_id) { out.venue_id = out.candidates[0].venue_id; out.venue_name = out.candidates[0].venue_name; }
+  }
+  if (!out.candidates.length) {
+    out.reply = `在 ${date}${out.venue_name ? ' 的' + out.venue_name : ' 全部场地'}没有找到${desiredHour !== null ? ' ' + desiredHour + ' 点' : ''}的可预约时段，请换个时间或场地再试。`;
+  } else if (out.candidates.length === 1) {
+    const c = out.candidates[0];
+    out.reply = `为您找到「${c.venue_name}」${c.date} ${c.time_slot}（剩余 ${c.available}/${c.capacity}），点击「预约这个」即可提交。`;
+  } else {
+    out.reply = `找到 ${out.candidates.length} 个候选时段（${out.venue_name || '全部场地'}，${date}${desiredHour !== null ? '，' + desiredHour + ' 点' : ''}），请选择其中一个：`;
+  }
+  return out;
+}
+
+function slotWaitlistCount(data, timeSlotId) {
+  return (data.waitlist || []).filter(w => w.time_slot_id === timeSlotId && w.status === 'waiting').length;
+}
+
+app.post('/api/assistant/parse', (req, res) => {
+  try {
+    const sessionUser = getSessionUser(req);
+    if (!sessionUser) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+    const data = loadData();
+    const parsed = parseReserveIntentLocal(req.body && req.body.text, data);
+    res.json({ success: true, parsed, reply: parsed.reply });
+  } catch (error) {
+    console.error('[助手解析] 异常:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+
 // 学生：取消预约（审批中的预约为「撤销申请」）
 app.post('/api/reservations/:id/cancel', (req, res) => {
   try {
@@ -1049,6 +1379,17 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
     }
 
     const wasPending = reservation.status === 'pending';
+
+    // 开场前 1 小时禁退（课件 17.3 必做项）：已通过的预约距开场不足 60 分钟不可由学生自行取消
+    const slotForDeadline = data.timeSlots.find(t => t.id === reservation.time_slot_id);
+    if (!wasPending && slotForDeadline && !isAdminOperator) {
+      const minsToStart = (slotStartTime(slotForDeadline) - Date.now()) / 60000;
+      if (minsToStart < CANCEL_DEADLINE_MINUTES) {
+        return res.status(400).json({
+          error: `距开场不足 ${CANCEL_DEADLINE_MINUTES} 分钟，无法取消预约（开场前 ${CANCEL_DEADLINE_MINUTES} 分钟以上才可取消）`
+        });
+      }
+    }
     data.reservations[reservationIndex].status = 'cancelled';
     data.reservations[reservationIndex].cancelled_at = new Date().toISOString();
 
@@ -1065,9 +1406,12 @@ app.post('/api/reservations/:id/cancel', (req, res) => {
         : `您取消了「${venueCancelled ? venueCancelled.name : '场地'}」${slotCancelled ? slotCancelled.date + ' ' + slotCancelled.time_slot : ''}的预约。`
     );
 
+    // 名额释放 → 候补队列自动递补
+    const promoted = promoteWaitlist(data, reservation.time_slot_id);
+
     saveData(data);
 
-    res.json({ success: true });
+    res.json({ success: true, promoted: promoted ? { user_id: promoted.user_id, waitlist_id: promoted.id } : null });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1275,9 +1619,12 @@ app.post('/api/admin/reservations/:id/cancel', (req, res) => {
       `您在「${venueOfTarget ? venueOfTarget.name : '场地'}」${slotOfTarget ? slotOfTarget.date + ' ' + slotOfTarget.time_slot : ''}的预约已被管理员取消${reason ? '，原因：' + reason : ''}`
     );
 
+    // 名额释放 → 候补队列自动递补
+    const promotedAdmin = promoteWaitlist(data, targetReservation.time_slot_id);
+
     saveData(data);
 
-    res.json({ success: true, message: '预约已取消' });
+    res.json({ success: true, message: '预约已取消', promoted: promotedAdmin ? { user_id: promotedAdmin.user_id, waitlist_id: promotedAdmin.id } : null });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

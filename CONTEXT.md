@@ -1,6 +1,6 @@
 # CONTEXT.md —— 项目上下文
 
-> 更新日期：2026-12-01（实验五期间更新）
+> 更新日期：2026-12-24（实验七后功能完善）
 
 ## 目标
 
@@ -11,6 +11,8 @@
 - 后端 Node.js + Express 单文件 `server.js`，28 个 API；前端 Vue 3（`public/`，无构建步骤），`node server.js` 启动于 3001 端口，已绑定 0.0.0.0 并打印局域网访问地址。
 - 数据：用户/会话/入学名单在 SQLite（`app.db`，Node 内置 `node:sqlite`）；场地/时段/预约/通知在 `data.json`。旧 JSON 已自动迁移并留有 `.bak`/`data.users.backup.json` 备份。
 - 安全：全部需身份接口 100% 会话守卫（401/403）；注册学号 12 位且必须在入学名单、手机号可选但须 11 位；口令 scrypt 哈希；广播通知按用户独立记已读（`read_by`）。
+- 功能补强（实验七后）：开场前 60 分钟禁退（学生，管理员除外）；跨场地时间冲突校验；满员候补队列（取消释放名额按顺序自动递补并通知）；前端「日历视图」（场地×时段网格）；自然语言预约助手 `/api/assistant/parse`（本地规则解析，候选确认后下单）。
+- 数据文件 `data.json` 新增 `waitlist` 数组（候补记录），`loadData()` 自动补齐缺失字段。
 - 工具：`tools/venue-tool.js`（只读查询场地占用/统计），边界声明在 `tools/registry.json`，调用记录 `tools/call-log.jsonl`。
 - 测试：`test-smoke.js`（冒烟 7 条）、`test-contract.js`（契约 6 条，依据 `docs/api.md`）、`test-register.js`（注册 11 条）、`test-session-check*.js`（会话 21+ 条）、`test-checkout-chain.js`（链路贯通，含 130 秒真实超时）、`perf-test.js`（性能对照）。
 - 门禁：`npm run check`（敏感扫描 → 数据完整性 → 自动备份到 `backups/` 滚动保留 5 份 → 一键回归，自动起停服务）；提交拦截钩子 `tools/pre-commit.js`（`.git/hooks/pre-commit` 已安装）；协作规则与禁止栏见 `AGENTS.md`。

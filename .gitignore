@@ -8,3 +8,9 @@ sessions.json
 data.users.backup.json
 *.bak
 backups/
+app.db-*
+*.corrupt-*
+data.json.tmp
+dist/
+.venv/
+.DS_Store
