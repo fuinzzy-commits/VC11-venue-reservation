@@ -33,3 +33,12 @@
 - 不做原生 App / 小程序（PWA 评估延后）。
 - 不做时段库存的超卖悲观锁（单机 JSON 写入低并发可接受）。
 - 不删除或放松既有测试来让报错消失。
+
+
+## 交付收尾登记（实验七问题清单）
+
+- 署名：`git config user.name` 已设为真实姓名「曾正阳」；此前历史提交作者为占位符「你的名字」，不再改写历史，报告中已说明。
+- 分支处置：`feat/logout-all-ui` 内容已由主线 `cd9473f` 等价实现，登记后删除；`docs/health-version-note` 已合并后删除；冲突演练分支 `drill/conflict-a`、`drill/conflict-b` 演练完成后删除；现仅存 `master`。
+- 标签：`v0.1`、`v0.2`、`v1.0`（`c64749b`）、`v1.1`（`89e6980`）、`v1.2`（`748a4e5`）、`v1.3.0`（当前 HEAD），此后每次正式演示前先打标签。
+- 回滚演练：`git worktree add <tmp> v0.2` + `backups/rollback-drill/v0.2-state` 两数据文件 → 独立端口 3998 启动 → `/api/health` 返回 `version=1.1.0`（该标签对应 package.json 版本）、5 个场地 → 移除 worktree，主线数据未动。
+- 启动脚本：`scripts/启动系统.bat`/`.ps1` 开头已切到项目根目录，修复双击时在 `scripts/` 下找不到 `server.js` 的问题。
