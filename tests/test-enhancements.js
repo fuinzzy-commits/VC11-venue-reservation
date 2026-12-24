@@ -78,7 +78,9 @@ const hhmm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 
   const s1 = (await api('POST', '/api/login', { username: 'student1', password: '123456' })).json.token;
   const s2 = (await api('POST', '/api/login', { username: 'student2', password: '123456' })).json.token;
-  const admin = (await api('POST', '/api/login', { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' })).json.token;
+  const ADMIN_PW = process.env.ADMIN_PASSWORD;
+  if (!ADMIN_PW) { console.error('缺少 ADMIN_PASSWORD：请在 .env 或环境变量中配置管理员口令后重试'); process.exit(1); }
+  const admin = (await api('POST', '/api/login', { username: 'admin', password: ADMIN_PW })).json.token;
 
   // 1. 新接口鉴权
   let res = await api('POST', `/api/time-slots/${idA}/waitlist`, {});

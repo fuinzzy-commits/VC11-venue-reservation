@@ -55,7 +55,9 @@ const check = (id, ok, desc, extra) => {
   const fs = require('fs');
   const originalRaw = fs.readFileSync('data.json', 'utf8');
   const d = JSON.parse(originalRaw);
-  const admin = await api('POST', '/api/login', { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' });
+  const ADMIN_PW = process.env.ADMIN_PASSWORD;
+  if (!ADMIN_PW) { console.error('缺少 ADMIN_PASSWORD：请在 .env 或环境变量中配置管理员口令后重试'); process.exit(1); }
+  const admin = await api('POST', '/api/login', { username: 'admin', password: ADMIN_PW });
   const fmt = n => String(n).padStart(2, '0');
   const now = new Date();
   const date = `${now.getFullYear()}-${fmt(now.getMonth() + 1)}-${fmt(now.getDate())}`;
