@@ -147,12 +147,12 @@ function createSession(user) {
   return token;
 }
 
-// 从 Authorization: Bearer <token>（或 body.session_token / query.token）取会话，返回会话用户或 null
+// 从 Authorization: Bearer <token> 取会话，返回会话用户或 null
+// 安全约定：token 仅通过 Authorization header 传递，禁止使用 query 或 body
 function getSessionUser(req) {
   const auth = req.headers['authorization'] || '';
-  const token = auth.startsWith('Bearer ')
-    ? auth.slice(7).trim()
-    : (req.body && req.body.session_token) || (req.query && req.query.token) || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
   if (!token) return null;
   const row = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
   if (!row) return null;

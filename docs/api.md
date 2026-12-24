@@ -5,13 +5,15 @@
 
 ## 会话要求（实验五预备起生效）
 
-预约、入场核验、离场核验三个关键接口**必须携带会话标识**，身份以会话为准（请求体中的 `user_id` 不再被信任）：
+所有需身份验证的接口**必须通过 Authorization header 携带会话 token**，身份以会话为准（请求体中的 `user_id` 不被信任）：
 
 ```
 Authorization: Bearer <token>
 ```
 
 `token` 由登录/注册成功响应返回（`{"success":true,"token":"...","user":{...}}`），24 小时过期。会话持久化存储，**服务重启后仍有效**（二轮报告 §四：文档与实现已对齐）；需要紧急下线全部会话时调用 `POST /api/logout-all`（携带本人 token，撤销该用户全部 token，见下方约定）。
+
+**安全约定**：token 仅通过 Authorization header 传递，**禁止使用 query 参数或请求体传递**，防止泄漏到日志、浏览器历史记录或 Referer 头。
 
 ## 请求
 

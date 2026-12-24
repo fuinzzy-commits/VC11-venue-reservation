@@ -37,8 +37,12 @@ if (!files.length) process.exit(0);
 
 const hits = [];
 let hasCode = false;
+// 模板文件放行（不含真实密钥；与 gate.js ①B 白名单一致）
+const BANNED_WHITELIST = [/^\.env\.example$/i];
 for (const f of files) {
-  if (BANNED.some(re => re.test(f))) { hits.push(`文件在禁止清单: ${f}`); continue; }
+  if (BANNED.some(re => re.test(f)) && !BANNED_WHITELIST.some(re => re.test(f))) { hits.push(`文件在禁止清单: ${f}`); continue; }
+  // 修复：此前 hasCode 从未被赋值，导致代码改动也只跑 --quick（强制链失效）
+  if (/\.(js|html|css|json|bat|ps1|sh)$/i.test(f)) hasCode = true;
   if (/\.(png|jpg|jpeg|gif|zip|db)$/i.test(f)) continue; // 二进制跳过内容扫描
   // 二轮红队 §一修复：一律读"暂存区版本"（git cat-file blob :file），杜绝"add 后删工作区"的幽灵文件绕过。
   // execFileSync 数组参数，避免中文路径经 shell 的编码误报。

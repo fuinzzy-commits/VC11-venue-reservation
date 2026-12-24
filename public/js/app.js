@@ -53,6 +53,13 @@ createApp({
       venueStats: []
     });
 
+    // 入学名单管理（管理员）
+    const rosterTotal = ref(0);
+    const rosterSingle = ref('');
+    const rosterBatch = ref('');
+    const rosterResult = ref('');
+    const rosterLoading = ref(false);
+
     // 通知中心
     const notifications = ref([]);
     const unreadCount = ref(0);
@@ -100,6 +107,7 @@ createApp({
     // ============ API 调用 ============
     // 会话标识存取（登录发放 token，关键请求携带）
     const getToken = () => localStorage.getItem('session_token') || '';
+    const authHeaders = () => ({ Authorization: `Bearer ${getToken()}` });
 
     const api = {
       async login(data) {
@@ -162,6 +170,20 @@ createApp({
 
       async getStatistics() {
         const res = await fetch('/api/admin/statistics', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async getStudents() {
+        const res = await fetch('/api/admin/students', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async addStudent(studentId) {
+        const res = await fetch('/api/admin/students', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ student_id: studentId })
+        });
         return res.json();
       },
 
@@ -410,6 +432,9 @@ createApp({
         if (res.success) venues.value = res.venues;
       });
       initVenueSettings();
+
+      // 管理员：加载入学名单总数
+      if (currentUser.value.role === 'admin') await loadRoster();
 
       // 游客模式：只读浏览场地与时段，不加载通知与个人数据
       if (currentUser.value.role === 'guest') {
@@ -814,6 +839,70 @@ createApp({
         });
         allReservations.value = list;
       }
+      const rosterRes = await api.getStudents();
+      if (rosterRes.success) rosterTotal.value = rosterRes.total;
+    };
+
+    // 管理员：刷新入学名单总数
+    const loadRoster = async () => {
+      try {
+        const res = await api.getStudents();
+        if (res.success) rosterTotal.value = res.total;
+      } catch (e) { console.warn('[名单] 加载失败:', e.message); }
+    };
+
+    // 管理员：单个添加学号
+    const addSingleStudent = async () => {
+      const sid = rosterSingle.value.trim();
+      if (!/^\d{12}$/.test(sid)) {
+        rosterResult.value = '学号须为 12 位数字';
+        return;
+      }
+      rosterLoading.value = true;
+      rosterResult.value = '';
+      try {
+        const res = await api.addStudent(sid);
+        if (res.success) {
+          rosterResult.value = res.message;
+          rosterSingle.value = '';
+          await loadRoster();
+        } else {
+          rosterResult.value = res.error || '添加失败';
+        }
+      } catch (e) {
+        rosterResult.value = '网络错误，请重试';
+      } finally {
+        rosterLoading.value = false;
+      }
+    };
+
+    // 管理员：批量导入学号（换行/逗号/空格/中文逗号分隔，逐条走现有添加接口，兼容重复与格式错误）
+    const importRosterBatch = async () => {
+      const ids = [...new Set(
+        rosterBatch.value.split(/[\s,，;；、]+/).map(s => s.trim()).filter(Boolean)
+      )];
+      if (!ids.length) {
+        rosterResult.value = '请先粘贴学号（支持换行、逗号、空格分隔）';
+        return;
+      }
+      rosterLoading.value = true;
+      let added = 0, dup = 0, invalid = 0;
+      try {
+        for (const sid of ids) {
+          if (!/^\d{12}$/.test(sid)) { invalid++; continue; }
+          const res = await api.addStudent(sid);
+          if (res.success) added++;
+          else if (/已在名单/.test(res.error || '')) dup++;
+          else invalid++;
+        }
+        rosterResult.value = `导入完成：新增 ${added} 个，已存在 ${dup} 个，无效 ${invalid} 个`;
+        rosterBatch.value = '';
+        await loadRoster();
+      } catch (e) {
+        rosterResult.value = '网络错误，请重试';
+      } finally {
+        rosterLoading.value = false;
+      }
     };
 
     // 管理员：展开/收起预约列表（展开时先拉取最新数据）
@@ -947,13 +1036,60 @@ createApp({
     };
 
     // ============ 报表导出 ============
+    // 安全约定：token 仅通过 Authorization header 传递，禁止使用 query 参数
 
-    const exportReservations = () => {
-      window.location.href = '/api/admin/export/reservations?token=' + getToken();
+    const exportReservations = async () => {
+      try {
+        const res = await fetch('/api/admin/export/reservations', {
+          headers: {
+            'Authorization': 'Bearer ' + getToken()
+          }
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert('导出失败：' + (err.error || '未知错误'));
+          return;
+        }
+        const csv = await res.text();
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `预约明细_${new Date().toISOString().split('T')[0]}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        alert('导出失败：' + e.message);
+      }
     };
 
-    const exportStatistics = () => {
-      window.location.href = '/api/admin/export/statistics?token=' + getToken();
+    const exportStatistics = async () => {
+      try {
+        const res = await fetch('/api/admin/export/statistics', {
+          headers: {
+            'Authorization': 'Bearer ' + getToken()
+          }
+        });
+        if (!res.ok) {
+          const err = await res.json();
+          alert('导出失败：' + (err.error || '未知错误'));
+          return;
+        }
+        const csv = await res.text();
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `统计汇总_${new Date().toISOString().split('T')[0]}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        alert('导出失败：' + e.message);
+      }
     };
 
     // ============ 生命周期 ============
@@ -986,6 +1122,7 @@ createApp({
       handleLogin,
       handleRegister,
       handleLogout,
+      logoutAllDevices,
       enterGuestMode,
 
       // 场地
@@ -1035,6 +1172,14 @@ createApp({
       markNoShow,
       adminCheckIn,
       adminCheckOut,
+      rosterTotal,
+      rosterSingle,
+      rosterBatch,
+      rosterResult,
+      rosterLoading,
+      loadRoster,
+      addSingleStudent,
+      importRosterBatch,
       getStatusClass,
       getCheckInStatus,
 

@@ -172,6 +172,22 @@
           <p class="export-hint">导出的 CSV 已兼容 Excel 中文编码，可直接打开</p>
         </div>
 
+        <!-- 入学名单管理 -->
+        <div class="roster-section">
+          <h3>🎓 入学名单管理 <span class="roster-count">当前 {{ rosterTotal }} 个学号</span></h3>
+          <p class="roster-hint">学生注册时学号必须在此名单中。支持单个添加或批量粘贴导入（12 位数字，换行 / 逗号 / 空格分隔）</p>
+          <div class="roster-single-row">
+            <input v-model="rosterSingle" placeholder="单个学号（12 位数字）" maxlength="12" @keyup.enter="addSingleStudent">
+            <button @click="addSingleStudent" :disabled="rosterLoading" class="btn-primary">添加单个</button>
+          </div>
+          <textarea v-model="rosterBatch" class="roster-textarea" rows="4" placeholder="批量粘贴学号，例如：&#10;202301010101&#10;202301010102&#10;202301010103"></textarea>
+          <div class="roster-actions">
+            <button @click="importRosterBatch" :disabled="rosterLoading" class="btn-primary">{{ rosterLoading ? '导入中...' : '批量导入名单' }}</button>
+            <button @click="loadRoster" class="btn-secondary">刷新名单数</button>
+          </div>
+          <div v-if="rosterResult" class="roster-result">{{ rosterResult }}</div>
+        </div>
+
         <div v-if="showAllReservations" class="table-container">
           <h3>所有预约记录</h3>
           <table class="data-table">

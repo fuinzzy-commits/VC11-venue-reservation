@@ -2,28 +2,59 @@
 
 高校体育馆的无人值守预约与到场核验系统：学生预约 → 信誉分自动审批 → GPS 定位核验入场 → 使用 → 核验离场；管理员审批 / 未到场核实 / 统计导出。
 
-## 运行
+## 启动说明（只读本节即可在另一台电脑运行）
+
+### 1. 安装
+- 安装 **Node.js 22.5 及以上**（本项目使用 Node 内置 `node:sqlite`，开发验证版本为 v24.22.0）。官网：https://nodejs.org/
+- 解压/复制项目源码到任意目录，在该目录打开终端，安装依赖：
 
 ```bash
-npm install        # 首次安装依赖（express、cors）
-node server.js     # 启动，默认 http://localhost:3001，同时打印局域网访问地址
+npm install
 ```
 
-首次启动自动完成旧 JSON 数据迁移（生成 `app.db`），无需种子脚本。演示账号见 `AGENTS.md` 说明（口令不入库）。
+直接使用的开源组件（版本见 `package.json` / `package-lock.json`）：`express`（HTTP 服务与路由）、`cors`（跨域响应头）；前端 Vue 3 已本地化于 `public/vendor/vue.global.js`，无需构建、无需联网。
+
+### 2. 配置
+复制模板生成 `.env`（`.env` 不入库，本机私有）：
+
+```bash
+copy .env.example .env     # Windows
+# 或：cp .env.example .env # Linux / macOS
+```
+
+`.env` 变量说明（只列变量名与获取方式，不写具体值）：
+
+| 变量名 | 用途 | 获取方式 / 默认值 |
+|---|---|---|
+| `PORT` | 服务端口 | 默认 `3001`，与启动脚本一致，一般无需改 |
+| `ADMIN_USERNAME` | 首次启动预置的管理员用户名 | 默认 `admin` |
+| `ADMIN_PASSWORD` | 管理员初始口令 | **留空则首次启动自动随机生成并打印到控制台**，请立即登录并修改；勿写入任何入库文件 |
+| `BAIDU_MAP_AK` | 百度地图选点（管理员配置场地坐标） | 按需到百度地图开放平台申请浏览器端 JS API AK；不填不影响主路径 |
+| `AI_API_KEY` / `AI_MODEL` | 预留 AI 接口 | 按需填写，主路径不依赖 |
+
+首次启动会自动建库（`app.db`）并把旧 JSON 数据迁移进来，无需种子脚本；演示学生账号由管理员登录后调用 `/api/demo/init` 生成（均为合成示例数据，页面顶部有「示例数据」标注）。
+
+### 3. 启动
+- 方式一（Windows 推荐）：双击项目根目录 `scripts/启动系统.bat`，脚本自动检查环境、启动服务并打开浏览器 `http://localhost:3001`（等价脚本：`scripts/启动系统.ps1`）。
+- 方式二（通用）：终端执行 `node server.js`，浏览器访问 `http://localhost:3001`，日志同时打印局域网访问地址（同一 Wi-Fi 下手机可用）。
+- 健康检查：`GET /api/health` 返回 `{"status":"ok",...}` 即成功；其中 `version` 字段与 `package.json` 的 `version` 对照可确认运行版本。
+
+### 4. 停止
+- Windows：双击 `scripts/停止系统.bat`（二次确认后结束 3001 端口服务进程）。
+- 通用：在启动服务的终端按 `Ctrl+C`。
+- 数据保存在本机 `data.json`（场地/时段/预约/通知）与 `app.db`（用户/会话/入学名单），均不入库，重启不丢失。
 
 ## 测试与质量门禁
 
 ```bash
 node server.js     # 终端 1：先启动服务
-npm run check      # 终端 2：质量门禁（敏感扫描 → 数据完整性 → 自动备份 → 一键回归）
+npm run check      # 终端 2：质量门禁（组件自校验 → 敏感扫描 → 数据完整性 → 随机端口一键回归 → 全绿后备份）
 npm run smoke      # 仅跑冒烟测试
-
-全库下线说明：登录后点击下线所有设备按钮（或），可撤销该账号名下全部会话（换设备或怀疑泄露时使用）
-
-版本核对：返回字段（当前），与标签对照可确认运行版本
 ```
 
-各测试也可单独运行：`node test-smoke.js`、`node test-contract.js`、`node test-register.js`、`node test-session-check3.js`；`node test-checkout-chain.js` 含 130 秒真实等待。
+各测试位于 `tests/` 目录，可单独运行：`node tests/test-smoke.js`、`node tests/test-contract.js`、`node tests/test-register.js`、`node tests/test-session-check3.js`、`node tests/test-health.js`；`node tests/test-checkout-chain.js` 含 130 秒真实等待，单独手动运行。
+
+全端下线：登录后点击「下线所有设备」按钮（或 `POST /api/logout-all`，携带本人 token），可撤销该账号名下全部会话（换设备或怀疑泄露时使用）。
 
 ## 提交前钩子（pre-commit）安装方法
 

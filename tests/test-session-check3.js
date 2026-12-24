@@ -81,19 +81,20 @@ function check(id, cond, desc) {
   res = await api('GET', '/api/notifications', null, stuToken);
   const allMine = res.status === 200 && res.json.notifications.every(n => n.user_id === stuId || n.user_id === null);
   check(40, allMine, '学生 token 通知列表 → 200 且只含本人/广播通知');
-  res = await api('GET', '/api/admin/export/reservations?token=' + adminToken);
-  check(41, res.status === 200 && String(res.json.raw || '').length >= 0, 'query token 导出下载 → 200（占位，CSV 为文本响应见下行）');
+  res = await api('GET', '/api/admin/export/reservations', null, adminToken);
+  check(41, res.status === 200 && String(res.json.raw || '').length >= 0, 'Authorization header 导出下载 → 200（占位，CSV 为文本响应见下行）');
 
   // 导出接口返回 CSV 文本而非 JSON，单独验证
   await new Promise(r2 => setTimeout(r2, 100));
   const csvOk = await new Promise((resolve) => {
-    http.request({ host: 'localhost', port: PORT, path: '/api/admin/export/reservations?token=' + adminToken, method: 'GET' }, r => {
+    const headers = { 'Authorization': 'Bearer ' + adminToken };
+    http.request({ host: 'localhost', port: PORT, path: '/api/admin/export/reservations', method: 'GET', headers }, r => {
       let buf = '';
       r.on('data', c => (buf += c));
       r.on('end', () => resolve(r.statusCode === 200 && buf.includes('预约ID')));
     }).end();
   });
-  check(42, csvOk, 'admin query token 导出 CSV → 200 且含表头');
+  check(42, csvOk, 'admin Authorization header 导出 CSV → 200 且含表头');
 
   // 恢复场馆1 坐标（避免影响后续演示）
   res = await api('PUT', '/api/venues/1/location', { coords: '114.345678,22.712345', checkin_radius: 300 }, adminToken);
