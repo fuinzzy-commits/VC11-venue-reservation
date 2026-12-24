@@ -1,5 +1,6 @@
 # VC11 体育馆预约系统启动器
 # 使用方法：右键点击此文件，选择"使用 PowerShell 运行"
+Set-Location (Join-Path $PSScriptRoot "..")
 
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host "  VC11 体育馆预约系统启动器" -ForegroundColor Cyan
