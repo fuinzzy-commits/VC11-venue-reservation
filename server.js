@@ -1589,7 +1589,7 @@ app.post('/api/reservations/:id/reschedule', (req, res) => {
     // 原时段名额释放 → 候补自动递补
     const promoted = promoteWaitlist(data, oldSlotId);
     saveData(data);
-    res.json({ success: true, reservation, promoted: promoted ? { user_id: promoted.user_id, waitlist_id: promoted.id } : null, message: '改期成功' });
+    res.json({ success: true, reservation, promoted: promoted ? { user_id: promoted.user_id, waitlist_id: promoted.id } : null, message: '改期成功，原时段名额已释放' });
   } catch (error) {
     console.error('[改期] 异常:', error);
     res.status(500).json({ error: error.message });
