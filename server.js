@@ -7,6 +7,14 @@ const { EventEmitter } = require('events');
 const notifyEvents = new EventEmitter();
 notifyEvents.setMaxListeners(500);
 
+// 唯一 ID 生成：毫秒时间戳 * 1000 + 毫秒内自增序号（上限 1000），结果仍在 Number 安全整数内。
+// 原先 Date.now()+Math.random() 在批量生成（启动时一次建 350+ 时段）会因浮点有效位不足而重复。
+let idSeq = 0;
+function newId() {
+  idSeq = (idSeq + 1) % 1000;
+  return Date.now() * 1000 + idSeq;
+}
+
 // 加载 .env 环境变量（不覆盖已存在的）
 try {
   fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/).forEach(line => {
@@ -189,7 +197,7 @@ try {
   if (!hasAdmin) {
     const pw = process.env.ADMIN_PASSWORD || crypto.randomBytes(9).toString('base64url');
     insertUser({
-      id: Date.now() + Math.random(),
+      id: newId(),
       username: adminName,
       password: hashPassword(pw),
       role: 'admin',
@@ -290,7 +298,7 @@ const NOTIFY = {
 // 生成通知（userId 传 null 表示广播给所有用户）
 function createNotification(data, userId, type, title, content) {
   const notification = {
-    id: Date.now() + Math.random(),
+    id: newId(),
     user_id: userId,
     type,
     title,
@@ -484,7 +492,7 @@ function generateTimeSlots() {
         const key = `${venue.id}|${dateStr}|${slotName}`;
         if (!slotMap.has(key)) {
           const newSlot = {
-            id: Date.now() + Math.random(),
+            id: newId(),
             venue_id: venue.id,
             date: dateStr,
             time_slot: slotName,
@@ -589,7 +597,7 @@ app.post('/api/register', (req, res) => {
     }
 
     const newUser = {
-      id: Date.now() + Math.random(),
+      id: newId(),
       username,
       password: hashPassword(password),
       role,
@@ -1077,7 +1085,7 @@ app.post('/api/reservations', (req, res) => {
     const nowIso = new Date().toISOString();
 
     const newReservation = {
-      id: Date.now() + Math.random(),
+      id: newId(),
       user_id,
       venue_id,
       time_slot_id: timeSlot.id,
@@ -1193,7 +1201,7 @@ function promoteWaitlist(data, timeSlotId) {
     }
     const venue = data.venues.find(v => v.id === slot.venue_id);
     const newReservation = {
-      id: Date.now() + Math.random(),
+      id: newId(),
       user_id: w.user_id,
       venue_id: slot.venue_id,
       time_slot_id: slot.id,
@@ -1254,7 +1262,7 @@ app.post('/api/time-slots/:id/waitlist', (req, res) => {
 
     const nowIso = new Date().toISOString();
     const entry = {
-      id: Date.now() + Math.random(),
+      id: newId(),
       user_id: sessionUser.id,
       time_slot_id: slot.id,
       venue_id: slot.venue_id,
@@ -2628,7 +2636,7 @@ app.get('/api/demo/init', (req, res) => {
     students.forEach(s => {
       if (!data.users.find(u => u.username === s.username)) {
         insertUser({
-          id: Date.now() + Math.random(),
+          id: newId(),
           username: s.username,
           password: hashPassword(s.password),
           role: 'student',

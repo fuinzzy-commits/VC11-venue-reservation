@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 // users 在 SQLite 中（app.db）；时段/预约仍在 data.json
-const db = new DatabaseSync(path.join(__dirname, 'app.db'));
+const db = new DatabaseSync(path.join(__dirname, '..', 'app.db'));
 const getCredit = () => db.prepare('SELECT credit FROM users WHERE username = ?').get('student1').credit;
 const setCredit = v => db.prepare('UPDATE users SET credit = ? WHERE username = ?').run(v, 'student1');
 
@@ -53,9 +53,9 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   console.log('   student1 登录成功，会话 token 已取得');
 
   step(1, `创建短时段 ${date} ${timeSlotStr}（结束时间在未来约 1 分钟）`);
-  dd = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));
+  dd = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data.json'), 'utf8'));
   dd.timeSlots.push({ id: Date.now(), venue_id: 1, date, time_slot: timeSlotStr, capacity: 4, created_at: now.toISOString() });
-  fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(dd, null, 2));
+  fs.writeFileSync(path.join(__dirname, '..', 'data.json'), JSON.stringify(dd, null, 2));
 
   step(2, '学生提交预约 → 应自动通过');
   let res = await api('POST', '/api/reservations', { user_id: student1.id, venue_id: 1, date, time_slot: timeSlotStr });
@@ -82,7 +82,7 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   const deducted = res.status === 200 && res.json.overtime === true;
 
   step(6, '验证扣分落库（SQLite users 表）');
-  const dd2 = JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8'));
+  const dd2 = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data.json'), 'utf8'));
   const r = dd2.reservations.find(x => x.id === rid);
   const creditAfterDb = getCredit();
   console.log('   ← user.credit =', creditAfterDb, '; overtime_penalty =', r.overtime_penalty, '; overtime_minutes =', r.overtime_minutes);
@@ -92,7 +92,7 @@ const minuteStr = dt => `${String(dt.getHours()).padStart(2, '0')}:${String(dt.g
   setCredit(5);
   // 造一个当晚未开始的时段用于低分驳回验证
   dd2.timeSlots.push({ id: Date.now() + 2, venue_id: 3, date, time_slot: '23:00-23:10', capacity: 4, created_at: now.toISOString() });
-  fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(dd2, null, 2));
+  fs.writeFileSync(path.join(__dirname, '..', 'data.json'), JSON.stringify(dd2, null, 2));
   res = await api('POST', '/api/reservations', { user_id: student1.id, venue_id: 3, date, time_slot: '23:00-23:10' });
   show(res);
   console.log('   ✓ 链路检查：auto_approved =', res.json.auto_approved, '；原因：', res.json.message);

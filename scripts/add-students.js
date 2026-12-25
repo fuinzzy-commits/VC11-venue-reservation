@@ -10,10 +10,11 @@ const students = [
 ];
 
 let added = 0;
+let seq = 0;
 students.forEach(s => {
   if (!data.users.find(u => u.username === s.username)) {
     data.users.push({
-      id: Date.now() + Math.random(),
+      id: Date.now() * 1000 + (++seq % 1000),
       username: s.username,
       password: s.password,
       role: 'student',
