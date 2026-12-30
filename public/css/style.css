@@ -1597,3 +1597,6 @@ form button:disabled {
 .pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12px; color: #334155; }
 .pager button { font-size: 12px; padding: 4px 10px; }
 .pager button:disabled { opacity: .45; cursor: not-allowed; }
+
+.lan-access { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(148,163,184,.5); }
+.lan-access a { color: #2563eb; word-break: break-all; }

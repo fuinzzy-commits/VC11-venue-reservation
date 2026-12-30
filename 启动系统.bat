@@ -12,10 +12,15 @@ if not defined ROOT goto no_root
 if not "%VC11_DEBUG%"=="" echo [DEBUG] ROOT=%ROOT%
 cd /d "%ROOT%"
 
+REM 读取 .env 里的 PORT（不写死 3001）
+set "PORT=3001"
+if exist ".env" for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /i "%%A"=="PORT" if not "%%B"=="" set "PORT=%%B"
+
 echo ========================================
 echo    VC11 体育馆预约系统 - 一键进入
 echo ========================================
 echo   项目目录：%CD%
+echo   服务端口：%PORT%
 echo.
 
 where node >nul 2>nul
@@ -30,10 +35,10 @@ if errorlevel 1 goto deps_fail
 echo [OK] 2/3  项目依赖已就绪
 
 REM 以健康检查判断本系统是否在运行（比只看端口更准，避免被别的程序占端口误导）
-curl -s -m 2 http://127.0.0.1:3001/api/health 2>nul | findstr /C:"status" | findstr /C:"ok" >nul 2>nul
+curl -s -m 2 http://127.0.0.1:%PORT%/api/health 2>nul | findstr /C:"status" | findstr /C:"ok" >nul 2>nul
 if not errorlevel 1 goto already_running
 
-netstat -ano | findstr "LISTENING" | findstr ":3001" >nul 2>nul
+netstat -ano | findstr "LISTENING" | findstr ":%PORT%" >nul 2>nul
 if not errorlevel 1 goto port_busy
 
 echo [..] 正在启动本地服务器...
@@ -41,8 +46,8 @@ start "VC11 服务器 - 请勿关闭此窗口" cmd /k node server.js
 goto open_page
 
 :port_busy
-echo [X] 端口 3001 已被其他程序占用（不是本系统）。
-echo     请关闭占用程序，或改用其他端口：set PORT=3002 ^&^& node server.js
+echo [X] 端口 %PORT% 已被其他程序占用（不是本系统）。
+echo     请关闭占用程序，或在 .env 中改 PORT 后重试。
 goto end_fail
 
 :already_running
@@ -52,15 +57,17 @@ echo [OK] 3/3  本系统已在运行，无需重复启动
 echo.
 echo [..] 正在打开启动等待界面（就绪后自动进入系统）...
 if "%VC11_NO_OPEN%"=="1" goto after_open
-if exist "%ROOT%启动等待.html" (start "" "%ROOT%启动等待.html") else if exist "%ROOT%scripts\启动等待.html" (start "" "%ROOT%scripts\启动等待.html") else start "" http://localhost:3001
+if exist "%ROOT%启动等待.html" (start "" "%ROOT%启动等待.html?port=%PORT%") else if exist "%ROOT%scripts\启动等待.html" (start "" "%ROOT%scripts\启动等待.html?port=%PORT%") else start "" http://localhost:%PORT%
 :after_open
 echo.
 echo ========================================
-echo   地址：http://localhost:3001
-echo   1. 地址是 localhost，本机访问，全程不联网
+echo   本机访问：http://localhost:%PORT%
+echo   1. 本机地址 localhost 全程不联网
 echo   2. 「VC11 服务器」窗口是服务进程，请勿关闭
 echo   3. 本窗口可直接关闭，服务会继续运行
 echo   4. 停止服务请运行「停止系统.bat」
+echo   5. 手机/其他电脑访问：打开 http://本机局域网IP:%PORT%（见服务器窗口或登录页提示）
+echo      若打不开，请右键「scripts\允许局域网访问.bat」以管理员身份运行一次（放行防火墙）
 echo ========================================
 echo.
 if "%VC11_NO_PAUSE%"=="1" exit /b 0

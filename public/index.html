@@ -39,6 +39,10 @@
             <button type="button" @click="enterGuestMode" class="btn-guest">游客模式浏览（免登录）</button>
             <p class="hint">游客可查看场地与时段，预约需登录</p>
           </div>
+          <div v-if="lanAddresses.length" class="lan-access">
+            <p class="hint">同一 Wi-Fi / 热点下，手机或其他电脑可直接打开：</p>
+            <p v-for="u in lanAddresses" :key="u" class="hint"><a :href="u" target="_blank" rel="noopener">{{ u }}</a></p>
+          </div>
         </form>
 
         <!-- 注册表单 -->

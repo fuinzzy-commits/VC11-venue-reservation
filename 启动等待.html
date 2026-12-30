@@ -78,53 +78,87 @@
     <div class="bar"><i></i></div>
     <div class="steps">
       <div class="step" id="s1"><span class="dot">✓</span>检查 Node.js 与项目依赖</div>
-      <div class="step" id="s2"><span class="dot">✓</span>启动本地服务器（端口 3001）</div>
+      <div class="step" id="s2"><span class="dot">✓</span>启动本地服务器（端口 <span id="portText">3001</span>）</div>
       <div class="step" id="s3"><span class="dot">✓</span>连接服务并载入页面</div>
     </div>
     <div class="status" id="status">正在等待服务响应…</div>
     <div class="err" id="err"></div>
+    <div class="lan" id="lan" style="display:none;margin:10px 0 4px;font-size:12px;color:#334155;line-height:1.9"></div>
     <div class="actions" id="actions">
-      <a class="btn btn-main" id="go" href="http://localhost:3001">立即进入系统</a>
-      <a class="btn btn-ghost" href="http://localhost:3001/api/health" target="_blank">查看服务状态</a>
+      <a class="btn btn-main" id="go" href="#">立即进入系统</a>
+      <a class="btn btn-ghost" id="healthLink" href="#" target="_blank">查看服务状态</a>
     </div>
-    <p class="tip">若长时间无响应，请查看弹出的「VC11 服务器」窗口中的报错；<br>常见原因：端口 3001 被其他程序占用。</p>
+    <p class="tip">若长时间无响应，请查看弹出的「VC11 服务器」窗口中的报错；<br>常见原因：端口被其他程序占用，或 .env 中 PORT 与启动脚本不一致。</p>
   </div>
 <script>
 (function () {
-  var BASE = 'http://localhost:3001';
+  var qs = new URLSearchParams(location.search);
+  var PORT = qs.get('port') || '';
+  // 没带 port 参数时，自动探测 3001~3010，避免换端口/换机器后打不开
+  var CANDIDATES = PORT ? [PORT] : ['3001','3002','3003','3004','3005','3006','3007','3008','3009','3010'];
+  var BASE = (location.protocol === 'file:') ? ('http://localhost:' + (PORT || '3001')) : location.origin;
+  var portText = document.getElementById('portText');
+  portText.textContent = PORT || '自动探测';
+  function setBase(p) {
+    BASE = (location.protocol === 'file:') ? ('http://localhost:' + p) : location.origin;
+    portText.textContent = p;
+    document.getElementById('go').href = BASE + '/';
+    document.getElementById('healthLink').href = BASE + '/api/health';
+  }
+  if (PORT) setBase(PORT);
   var s1 = document.getElementById('s1'), s2 = document.getElementById('s2'), s3 = document.getElementById('s3');
   var statusEl = document.getElementById('status'), errEl = document.getElementById('err'), actions = document.getElementById('actions');
+  var lanEl = document.getElementById('lan');
   s1.className = 'step done'; s2.className = 'step active';
   var tries = 0, t0 = Date.now(), done = false;
   function setStep(el, cls) { el.className = 'step ' + cls; }
-  function finish() {
+  function showLan(list) {
+    if (!list || !list.length) return;
+    lanEl.innerHTML = '其他设备（手机/同网段电脑）可直接打开：<br>' +
+      list.map(function (u) { return '<a href="' + u + '" style="color:#2563eb">' + u + '</a>'; }).join('<br>');
+    lanEl.style.display = 'block';
+  }
+  function finish(info) {
     if (done) return; done = true;
     setStep(s2, 'done'); setStep(s3, 'active');
     statusEl.textContent = '服务已就绪，正在进入系统…';
-    setTimeout(function () { window.location.href = BASE + '/'; }, 650);
+    showLan(info && info.lan_addresses);
+    setTimeout(function () { window.location.href = BASE + '/'; }, 1200);
   }
   function fail(msg) {
     errEl.textContent = msg; errEl.className = 'err show';
     statusEl.textContent = '等待超时，可点击下方按钮重试';
     actions.className = 'actions show';
   }
+  function probe(base) {
+    return new Promise(function (resolve) {
+      var ctl = new AbortController();
+      var timer = setTimeout(function () { ctl.abort(); }, 1200);
+      fetch(base + '/api/health', { cache: 'no-store', signal: ctl.signal })
+        .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function (j) { resolve(j && j.status === 'ok' ? j : null); })
+        .catch(function () { clearTimeout(timer); resolve(null); });
+    });
+  }
   function poll() {
     if (done) return;
     tries++;
-    var ctl = new AbortController();
-    var timer = setTimeout(function () { ctl.abort(); }, 1500);
-    fetch(BASE + '/api/health', { cache: 'no-store', signal: ctl.signal })
-      .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (j) {
-        if (j && j.status === 'ok') {
-          statusEl.textContent = '已连接 · 版本 ' + (j.version || '') + '，用时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒';
-          finish();
-        } else { throw new Error('服务返回异常'); }
-      })
-      .catch(function () {
-        if (Date.now() - t0 > 30000) { fail('30 秒内未检测到服务（http://localhost:3001/api/health 无响应）。'); return; }
-        setTimeout(poll, 700);
-      });
+    var targets = (location.protocol === 'file:' && !PORT)
+      ? CANDIDATES.map(function (p) { return 'http://localhost:' + p; })
+      : [BASE];
+    Promise.all(targets.map(probe)).then(function (results) {
+      if (done) return;
+      for (var i = 0; i < results.length; i++) {
+        if (results[i]) {
+          if (location.protocol === 'file:') setBase(CANDIDATES[i]);
+          statusEl.textContent = '已连接 · 版本 ' + (results[i].version || '') + '，用时 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒';
+          finish(results[i]);
+          return;
+        }
+      }
+      if (Date.now() - t0 > 30000) { fail('30 秒内未检测到服务（' + (PORT ? BASE : '本机 3001~3010 端口') + '/api/health 无响应）。'); return; }
+      setTimeout(poll, 700);
+    });
   }
   poll();
 })();

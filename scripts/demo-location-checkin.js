@@ -16,7 +16,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const BASE = { host: 'localhost', port: 3001 };
+const BASE = { host: '127.0.0.1', port: +(process.env.PORT || process.env.TEST_PORT || 3001) };
 let AUTH_TOKEN = ''; // 会话标识：登录后设置，请求自动携带
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 

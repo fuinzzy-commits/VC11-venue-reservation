@@ -6,6 +6,7 @@ createApp({
     const currentUser = ref(null);
     const loading = ref(false);
     const error = ref('');
+    const lanAddresses = ref([]);
 
     // 登录/注册
     const loginMode = ref(true);
@@ -1474,6 +1475,8 @@ createApp({
       // 移除首屏启动遮罩
       const splash = document.getElementById('boot-splash');
       if (splash) { splash.style.opacity = '0'; setTimeout(() => splash.remove(), 380); }
+      // 局域网访问地址（异机访问提示，来自服务端 /api/health）
+      fetch('/api/health').then(r => r.json()).then(j => { if (j && Array.isArray(j.lan_addresses)) lanAddresses.value = j.lan_addresses; }).catch(() => {});
       // PWA：注册 Service Worker（离线可打开静态资源）
       if ('serviceWorker' in navigator) {
         try { navigator.serviceWorker.register('/sw.js').catch(() => {}); } catch (e) { /* 忽略 */ }
@@ -1498,6 +1501,7 @@ createApp({
       currentUser,
       loading,
       error,
+      lanAddresses,
 
       // 登录注册
       loginMode,
