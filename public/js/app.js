@@ -833,6 +833,8 @@ createApp({
           await loadTimeSlots();
           await loadMyReservations();
           await loadNotifications();
+          // 助手候选列表同步刷新剩余名额，无需再点一次「解析」
+          if (assistantText.value && assistantText.value.trim()) await runAssistant();
         } else {
           alert('预约失败：' + result.error);
         }

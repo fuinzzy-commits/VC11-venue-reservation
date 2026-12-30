@@ -111,3 +111,11 @@ npm run cleanup:reservations       # 实际清理
 - 管理员后台「预约记录自动清理」：可开关、设置**每隔 N 小时/天**清理一次、删除多少天前的记录，并支持「立即清理」；由服务进程定时执行（每 60 秒检查一次是否到点），无需 Windows 计划任务。
 - 配置存在 `data.json` 的 `cleanup_config`；接口 `GET/PUT /api/admin/cleanup`、`POST /api/admin/cleanup/run`。
 - 命令行仍可手动执行：`npm run cleanup:reservations`（`--days N` 改保留天数）。
+
+### 8. 分发 zip / 首次运行 / 常见问题
+
+- **zip 解压后没有 `.git`**：`npm run check` 仍可运行（敏感扫描在无 git 时自动退化为目录遍历）；首次运行 `data.json`/`app.db` 尚未生成时会跳过数据完整性校验，启动服务后自动创建。
+- **首次跑测试**：先在 `.env` 写 `ADMIN_PASSWORD=...` 并启动服务；测试脚本开头会做前置检查（`tests/_precheck.js`），缺口令或连不上服务时给出中文步骤提示，并自动调用 `/api/demo/init` 准备演示账号（student1/2/3，口令 123456）。若未配置 `ADMIN_PASSWORD`，首次启动的随机管理员口令会写入 `logs/admin-initial-password.txt`。
+- **环境变量 PORT 优先于 `.env`**：云主机/终端若预置了 `PORT`，服务会监听该端口并在启动日志打印 `[端口] 当前监听 X（来自环境变量 PORT，覆盖了 .env 中的 Y）`；用 `启动系统.bat` 启动时会以 `.env` 的 PORT 为准。测试可用 `TEST_PORT` 指定端口。
+- **Linux 解压中文文件名乱码**：zip 内文件名已是 UTF-8（带 UTF-8 标志位），Windows 资源管理器/7-Zip 正常；Info-ZIP 老版本 `unzip` 请用 `unzip -O UTF-8 VC11-源码-v1.4.0.zip` 或改用 7z。
+- **Node 22 的 SQLite ExperimentalWarning**：`npm start` 与 `启动系统.bat` 已加 `--disable-warning=ExperimentalWarning` 屏蔽，不影响功能。

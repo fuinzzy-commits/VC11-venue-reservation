@@ -4,8 +4,8 @@
   "description": "VC11 体育馆项目预约系统",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js",
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning server.js",
     "check": "node tools/gate.js",
     "smoke": "node tests/test-smoke.js",
     "setup": "node tools/install-hooks.js",

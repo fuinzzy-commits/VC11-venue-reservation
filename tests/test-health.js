@@ -1,3 +1,4 @@
+require('./_precheck').precheck();
 // health contract test (auto-collected by gate)
 const http = require('http');
 const PORT = +(process.env.TEST_PORT || 3001);

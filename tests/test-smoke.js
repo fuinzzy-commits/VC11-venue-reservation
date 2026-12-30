@@ -1,3 +1,4 @@
+require('./_precheck').precheck();
 const PORT = +(process.env.TEST_PORT || 3001);
 // 冒烟测试：主路径 + 失败路径（无权限/非法输入/不存在）
 // 用法：node test-smoke.js（需先启动服务）

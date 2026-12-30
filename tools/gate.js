@@ -64,9 +64,26 @@ const PII_PATTERNS = [
   [/(?:手机号?|电话|联系方式)[：:\s]{0,3}1[3-9]\d{9}/, '手机号（带上下文）']
 ];
 // 仅扫 git 跟踪的中小型文本文件（第三方大库 vue.global.js 除外体积不限）
+function listRepoFiles() {
+  try {
+    // -z：中文路径不做八进制转义（红队二轮同款问题）
+    return execSync('git ls-files -z', { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').split('\0').filter(Boolean);
+  } catch (e) {
+    // 没有 .git（例如解压源码 zip 分发）：退化为目录遍历，跳过依赖/运行数据/日志/报告
+    const out = [];
+    const SKIP_DIRS = new Set(['node_modules', '.git', 'backups', 'logs', 'runtime', 'reports']);
+    (function walk(dir) {
+      for (const it of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, it.name);
+        if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) walk(full); }
+        else out.push(path.relative(ROOT, full).split(path.sep).join('/'));
+      }
+    })(ROOT);
+    return out;
+  }
+}
 function trackedTextFiles() {
-  // -z：中文路径不做八进制转义（红队二轮同款问题）
-  const list = execSync('git ls-files -z', { cwd: ROOT }).toString('utf8').split('\0').filter(Boolean);
+  const list = listRepoFiles();
   return list.filter(f => /\.(js|md|json|html|css|txt|csv)$/i.test(f))
     .filter(f => !f.startsWith('reports/')) // 评审报告含攻击样本字样，属文档引用豁免（AGENTS 登记）
     .filter(f => { const p = path.join(ROOT, f); try { return fs.statSync(p).size <= 1024 * 1024; } catch (e) { return false; } });
@@ -108,7 +125,9 @@ if (scanHit.length || workspaceHit.length) {
 
 // ---------- ② 数据完整性 ----------
 section('② 数据完整性');
-try {
+if (!fs.existsSync(path.join(ROOT, 'data.json')) || !fs.existsSync(path.join(ROOT, 'app.db'))) {
+  console.log('  ⚠ 尚未生成 data.json / app.db（首次运行，启动服务后会自动创建），跳过数据完整性校验');
+} else try {
   const d = JSON.parse(fs.readFileSync(path.join(ROOT, 'data.json'), 'utf8'));
   const keysOk = ['venues', 'timeSlots', 'reservations', 'notifications'].every(k => Array.isArray(d[k]));
   const noUsers = d.users === undefined; // users 已迁 SQLite，data.json 不应再存
@@ -230,6 +249,10 @@ function backup() {
     console.log('\n[--quick] 纯文档提交：跳过回归与备份');
   } else {
     section('③ 回归（随机端口独立实例，glob 自动收集套件）');
+    {
+      const envPw = process.env.ADMIN_PASSWORD || (() => { try { const l = fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/).find(x => /^\s*ADMIN_PASSWORD\s*=/.test(x)); return l ? l.split('=').slice(1).join('=').trim() : ''; } catch (e) { return ''; } })();
+      if (!envPw) console.log('  ⚠ 未在 .env / 环境变量中找到 ADMIN_PASSWORD：涉及管理员登录的用例会给出前置检查提示（见 tests/_precheck.js）');
+    }
     const suites = collectSuites();
     console.log(`  纳入套件：${suites.join(', ')}`);
     const port = await findFreePort();

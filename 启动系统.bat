@@ -62,7 +62,7 @@ netstat -ano | findstr "LISTENING" | findstr ":%PORT%" >nul 2>nul
 if not errorlevel 1 goto port_busy
 
 echo [..] 正在启动本地服务器...
-start "VC11 服务器 - 请勿关闭此窗口" cmd /k ""%NODE_EXE%" %SQLITE_FLAG% server.js"
+start "VC11 服务器 - 请勿关闭此窗口" cmd /k ""%NODE_EXE%" %SQLITE_FLAG% --disable-warning=ExperimentalWarning server.js"
 goto open_page
 
 :port_busy

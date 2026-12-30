@@ -1,3 +1,4 @@
+require('./_precheck').precheck();
 // 实验七补强功能回归：开场前 1 小时禁退 / 跨场地时段冲突 / 满员候补自动递补 / 自然语言预约助手
 // 用法：node tests/test-features.js（需先启动服务；TEST_PORT 可指定端口）
 var envFs = require('fs'), envPath = require('path');
@@ -207,6 +208,13 @@ const hhmm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
   let raw = await apiText('/api/admin/export/reservations?date=2099-01-01', admin);
   check(26, raw.status === 200 && raw.text.includes('预约ID') && raw.text.trim().split(/\r?\n/).length === 1,
     '按日期导出预约明细（空日期仅表头）', `状态 ${raw.status} 行数 ${raw.text.trim().split(/\r?\n/).length}`);
+  // 首次运行（全新 app.db）名单可能为空：先补一条，保证导出 CSV 有数据行
+  {
+    const rosterNow = await api('GET', '/api/admin/students', null, admin);
+    if (rosterNow.status === 200 && Array.isArray(rosterNow.json.students) && rosterNow.json.students.length === 0) {
+      await api('POST', '/api/admin/students', { student_id: '202301010001' }, admin);
+    }
+  }
   raw = await apiText('/api/admin/students/export', admin);
   check(27, raw.status === 200 && raw.text.includes('学号') && raw.text.trim().split(/\r?\n/).length > 1, '导出入学名单 CSV', `状态 ${raw.status}`);
   res = await api('GET', '/api/admin/students/export', null, s1);

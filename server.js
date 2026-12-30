@@ -22,6 +22,7 @@ try {
     if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim();
   });
 } catch (e) { /* 无 .env 文件时忽略 */ }
+const DOTENV_PORT = (() => { try { const l = fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/).find(x => /^\s*PORT\s*=/.test(x)); return l ? l.split('=')[1].trim() : null; } catch (e) { return null; } })();
 
 // 口令哈希：scrypt 加盐存储，兼容旧明文数据（登录时自动升级为哈希）
 function hashPassword(pw) {
@@ -176,6 +177,9 @@ function getSessionUser(req) {
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+if (process.env.PORT && DOTENV_PORT && String(process.env.PORT) !== String(DOTENV_PORT)) {
+  console.log(`[端口] 当前监听 ${process.env.PORT}（来自环境变量 PORT，覆盖了 .env 中的 ${DOTENV_PORT}）；想用 .env 端口请清除环境变量 PORT 或用启动脚本启动`);
+}
 
 app.use(cors());
 app.use(express.json());
@@ -209,7 +213,15 @@ try {
       created_at: new Date().toISOString()
     });
     if (!process.env.ADMIN_PASSWORD) {
-      console.log(`[启动] 已预置管理员 ${adminName}，随机口令：${pw}（请立即登录并修改）`);
+      try {
+        const logDir = path.join(__dirname, 'logs');
+        if (!fs.existsSync(logDir)) fs.mkdirSync(logDir);
+        const pwFile = path.join(logDir, 'admin-initial-password.txt');
+        fs.writeFileSync(pwFile, `管理员账号：${adminName}\n初始口令：${pw}\n生成时间：${new Date().toISOString()}\n说明：该口令仅在首次生成时写入本文件；登录后请在「个人设置」修改，并删除本文件；或在 .env 中设置 ADMIN_PASSWORD 后重启以固定口令。\n`);
+        console.log(`[启动] 已预置管理员 ${adminName}，随机口令已写入 logs\\admin-initial-password.txt（请查看该文件登录并尽快修改）`);
+      } catch (e) {
+        console.log(`[启动] 已预置管理员 ${adminName}，随机口令：${pw}（请立即登录并修改）`);
+      }
     } else {
       console.log(`[启动] 已预置管理员 ${adminName}（口令来自 ADMIN_PASSWORD 环境变量）`);
     }

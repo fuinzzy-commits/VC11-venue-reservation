@@ -1,3 +1,4 @@
+require('./_precheck').precheck();
 // load .env (not committed)
 var envFs = require('fs'), envPath = require('path');
 // load-env-cn（口令不入库）
