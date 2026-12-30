@@ -105,3 +105,9 @@ npm run cleanup:reservations       # 实际清理
 - 服务监听 `0.0.0.0`，前端全部使用相对路径（`/api/...`），**换任何地址（本机 localhost、局域网 IP、自定义 PORT）都能直接打开**；`PORT` 改 `.env` 即生效，启动/停止脚本与等待页都会读取该端口，不再写死 3001。
 - 同一 Wi-Fi / 热点下的手机、其他电脑：打开 `http://<本机局域网IP>:<PORT>`（服务器启动窗口会打印，登录页底部也会列出可点击地址）。
 - 若其他设备打不开：右键 `scripts\允许局域网访问.bat` → 以管理员身份运行（自动在 Windows 防火墙放行该端口的入站 TCP）。
+
+### 7. 预约记录自动清理（间隔可自定义）
+
+- 管理员后台「预约记录自动清理」：可开关、设置**每隔 N 小时/天**清理一次、删除多少天前的记录，并支持「立即清理」；由服务进程定时执行（每 60 秒检查一次是否到点），无需 Windows 计划任务。
+- 配置存在 `data.json` 的 `cleanup_config`；接口 `GET/PUT /api/admin/cleanup`、`POST /api/admin/cleanup/run`。
+- 命令行仍可手动执行：`npm run cleanup:reservations`（`--days N` 改保留天数）。

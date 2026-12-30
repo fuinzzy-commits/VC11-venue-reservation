@@ -236,6 +236,17 @@ const defaultData = {
 };
 
 // 加载数据（每次请求都重新加载，确保数据最新；users 来自 SQLite）
+const CLEANUP_DEFAULTS = { enabled: true, interval_hours: 168, retention_days: 30, last_run_at: null, last_result: null };
+function normalizeCleanupConfig(cfg) {
+  const c = Object.assign({}, CLEANUP_DEFAULTS, cfg || {});
+  c.enabled = c.enabled !== false;
+  const ih = parseInt(c.interval_hours, 10);
+  c.interval_hours = Math.min(24 * 365, Math.max(1, Number.isFinite(ih) ? ih : CLEANUP_DEFAULTS.interval_hours));
+  const rd = parseInt(c.retention_days, 10);
+  c.retention_days = Math.min(3650, Math.max(1, Number.isFinite(rd) ? rd : CLEANUP_DEFAULTS.retention_days));
+  if (c.last_run_at && Number.isNaN(Date.parse(c.last_run_at))) c.last_run_at = null;
+  return c;
+}
 function loadData() {
   try {
     let data;
@@ -262,6 +273,7 @@ function loadData() {
       });
     }
     if (!Array.isArray(data.waitlist)) data.waitlist = [];
+    data.cleanup_config = normalizeCleanupConfig(data.cleanup_config);
     // 用户来自 SQLite（data.json 不再存 users）
     data.users = allUsers();
     return data;
@@ -2670,7 +2682,98 @@ function getLanAddresses() {
   return out;
 }
 
-// 统一错误中间件（二轮报告 §五）：不向客户端泄漏堆栈、绝对路径与依赖结构
+
+// ============ 预约记录自动清理（间隔可配置，服务内定时执行） ============
+function runCleanupOnData(data, retentionDays) {
+  const days = Math.min(3650, Math.max(1, parseInt(retentionDays, 10) || 30));
+  const now = new Date();
+  const cutoffStr = localDateStr(new Date(now.getTime() - days * 86400000));
+  const slots = Array.isArray(data.timeSlots) ? data.timeSlots : [];
+  const slotDate = new Map(slots.map(s => [s.id, s.date]));
+  const isOld = id => { const d = slotDate.get(id); return d === undefined || d < cutoffStr; };
+  const reservations = Array.isArray(data.reservations) ? data.reservations : [];
+  const waitlist = Array.isArray(data.waitlist) ? data.waitlist : [];
+  const notifications = Array.isArray(data.notifications) ? data.notifications : [];
+  const keepRes = reservations.filter(r => !isOld(r.time_slot_id));
+  const keepWait = waitlist.filter(w => !isOld(w.time_slot_id));
+  const keepSlots = slots.filter(s => s.date >= cutoffStr);
+  const keepNotif = notifications.filter(n => !n.created_at || String(n.created_at).slice(0, 10) >= cutoffStr);
+  const removed = {
+    reservations: reservations.length - keepRes.length,
+    waitlist: waitlist.length - keepWait.length,
+    timeSlots: slots.length - keepSlots.length,
+    notifications: notifications.length - keepNotif.length
+  };
+  data.reservations = keepRes;
+  data.waitlist = keepWait;
+  data.timeSlots = keepSlots;
+  data.notifications = keepNotif;
+  return { time: now.toISOString(), cutoff: cutoffStr, days, removed };
+}
+function runScheduledCleanupIfDue() {
+  try {
+    const data = loadData();
+    const cfg = normalizeCleanupConfig(data.cleanup_config);
+    data.cleanup_config = cfg;
+    if (!cfg.enabled) return;
+    const last = cfg.last_run_at ? Date.parse(cfg.last_run_at) : 0;
+    if (Date.now() - last < cfg.interval_hours * 3600000) return;
+    const result = runCleanupOnData(data, cfg.retention_days);
+    cfg.last_run_at = result.time;
+    cfg.last_result = result;
+    data.cleanup_config = cfg;
+    saveData(data);
+    console.log(`[自动清理] cutoff=${result.cutoff} 删除预约 ${result.removed.reservations} / 候补 ${result.removed.waitlist} / 时段 ${result.removed.timeSlots} / 通知 ${result.removed.notifications}`);
+  } catch (e) {
+    console.error('[自动清理] 执行失败：', e.message);
+  }
+}
+setInterval(runScheduledCleanupIfDue, 60000);
+setTimeout(runScheduledCleanupIfDue, 5000);
+
+app.get('/api/admin/cleanup', (req, res) => {
+  const u = getSessionUser(req);
+  if (!u) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  if (u.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+  const data = loadData();
+  res.json({ success: true, config: normalizeCleanupConfig(data.cleanup_config) });
+});
+
+app.put('/api/admin/cleanup', (req, res) => {
+  const u = getSessionUser(req);
+  if (!u) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  if (u.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+  const b = req.body || {};
+  const ih = parseInt(b.interval_hours, 10);
+  const rd = parseInt(b.retention_days, 10);
+  if (!Number.isFinite(ih) || ih < 1 || ih > 24 * 365) return res.status(400).json({ error: '清理间隔需在 1~8760 小时（1~365 天）之间' });
+  if (!Number.isFinite(rd) || rd < 1 || rd > 3650) return res.status(400).json({ error: '保留天数需在 1~3650 天之间' });
+  const data = loadData();
+  const cfg = normalizeCleanupConfig(data.cleanup_config);
+  cfg.enabled = b.enabled !== false;
+  cfg.interval_hours = ih;
+  cfg.retention_days = rd;
+  data.cleanup_config = cfg;
+  saveData(data);
+  res.json({ success: true, message: '自动清理设置已保存', config: cfg });
+});
+
+app.post('/api/admin/cleanup/run', (req, res) => {
+  const u = getSessionUser(req);
+  if (!u) return res.status(401).json({ error: '未登录或会话已过期，请重新登录' });
+  if (u.role !== 'admin') return res.status(403).json({ error: '仅管理员可执行此操作' });
+  const data = loadData();
+  const cfg = normalizeCleanupConfig(data.cleanup_config);
+  const rd = (req.body && req.body.retention_days) || cfg.retention_days;
+  const result = runCleanupOnData(data, rd);
+  cfg.last_run_at = result.time;
+  cfg.last_result = result;
+  data.cleanup_config = cfg;
+  saveData(data);
+  res.json({ success: true, message: '已清理', result });
+});
+
+// 统一错误中间件：不向客户端泄漏堆栈、绝对路径与依赖结构
 app.use((err, req, res, next) => {
   console.error('[服务器错误]', err.message);
   if (err.type === 'entity.too.large') {

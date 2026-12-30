@@ -53,6 +53,9 @@ createApp({
 
     // 管理员：备份列表 / 导出筛选
     const backupList = ref([]);
+    const cleanupConfig = ref({ enabled: true, interval_hours: 168, retention_days: 30, last_run_at: null, last_result: null });
+    const cleanupForm = ref({ enabled: true, interval_value: 7, interval_unit: 'day', retention_days: 30 });
+    const cleanupMsg = ref('');
     const exportDate = ref('');
 
     // 信誉分
@@ -352,6 +355,29 @@ createApp({
         return res.json();
       },
 
+      async getCleanupConfig() {
+        const res = await fetch('/api/admin/cleanup', { headers: authHeaders() });
+        return res.json();
+      },
+
+      async saveCleanupConfig(payload) {
+        const res = await fetch('/api/admin/cleanup', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(payload)
+        });
+        return res.json();
+      },
+
+      async runCleanupNow(payload) {
+        const res = await fetch('/api/admin/cleanup/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify(payload || {})
+        });
+        return res.json();
+      },
+
       async pollNotifications(since) {
         const query = since ? `?since=${encodeURIComponent(since)}` : '';
         const res = await fetch(`/api/notifications/poll${query}`, { headers: authHeaders() });
@@ -582,6 +608,7 @@ createApp({
         // 管理员登录后直接展开待审批列表，无需再点一次
         showAllReservations.value = true;
         await refreshData();
+        await loadCleanupConfig();
       }
     };
 
@@ -1115,6 +1142,61 @@ createApp({
       }
     };
 
+    // 管理员：预约记录自动清理设置
+    const loadCleanupConfig = async () => {
+      try {
+        const res = await api.getCleanupConfig();
+        if (res.success && res.config) {
+          cleanupConfig.value = res.config;
+          const h = res.config.interval_hours || 168;
+          const useDay = h % 24 === 0;
+          cleanupForm.value = {
+            enabled: res.config.enabled !== false,
+            interval_value: useDay ? h / 24 : h,
+            interval_unit: useDay ? 'day' : 'hour',
+            retention_days: res.config.retention_days || 30
+          };
+        }
+      } catch (e) { /* 忽略 */ }
+    };
+
+    const saveCleanupConfig = async () => {
+      const f = cleanupForm.value;
+      const val = Number(f.interval_value);
+      if (!Number.isFinite(val) || val < 1) { alert('清理间隔必须是大于 0 的数字'); return; }
+      const hours = Math.round(f.interval_unit === 'day' ? val * 24 : val);
+      const rd = Number(f.retention_days);
+      if (!Number.isFinite(rd) || rd < 1) { alert('保留天数必须是大于 0 的数字'); return; }
+      const res = await api.saveCleanupConfig({ enabled: !!f.enabled, interval_hours: hours, retention_days: Math.round(rd) });
+      if (res.success) {
+        cleanupConfig.value = res.config;
+        cleanupMsg.value = '已保存：' + (res.config.enabled ? `每 ${hours} 小时清理一次，删除 ${res.config.retention_days} 天前的记录` : '已关闭自动清理');
+      } else {
+        alert('保存失败：' + (res.error || '未知错误'));
+      }
+    };
+
+    const runCleanupNow = async () => {
+      if (!confirm('立即清理过期预约记录（按当前“保留天数”设置）？')) return;
+      const res = await api.runCleanupNow({ retention_days: cleanupForm.value.retention_days });
+      if (res.success) {
+        const r = res.result.removed;
+        cleanupMsg.value = `已清理：预约 ${r.reservations} 条 / 候补 ${r.waitlist} 条 / 时段 ${r.timeSlots} 个 / 通知 ${r.notifications} 条`;
+        await loadCleanupConfig();
+        await refreshData();
+      } else {
+        alert('清理失败：' + (res.error || '未知错误'));
+      }
+    };
+
+    const cleanupNextText = computed(() => {
+      const c = cleanupConfig.value;
+      if (!c || !c.enabled) return '自动清理已关闭';
+      if (!c.last_run_at) return '服务启动后即将执行首次清理';
+      const next = new Date(Date.parse(c.last_run_at) + (c.interval_hours || 168) * 3600000);
+      return next.toLocaleString('zh-CN', { hour12: false });
+    });
+
     // 管理员：刷新数据（统计 + 预约列表，待审批排在最前）
     const refreshData = async () => {
       const statsResult = await api.getStatistics();
@@ -1627,6 +1709,8 @@ createApp({
       exportRoster,
       toggleMaintenance,
       backupList,
+      cleanupConfig, cleanupForm, cleanupMsg, cleanupNextText,
+      loadCleanupConfig, saveCleanupConfig, runCleanupNow,
       loadBackups,
       restoreBackup,
 

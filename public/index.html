@@ -360,6 +360,32 @@
           </table>
           <p v-else class="text-muted">暂无备份，点击「刷新备份列表」查看</p>
         </div>
+
+        <!-- 预约记录自动清理 -->
+        <div class="backup-section cleanup-section">
+          <h3>🧹 预约记录自动清理 <span class="roster-count">间隔与保留天数可自定义</span></h3>
+          <p class="roster-hint">服务运行期间由后台定时执行（无需系统计划任务）；清理范围：过期时段对应的预约/候补、过期时段、过期通知。</p>
+          <div class="cleanup-row">
+            <label class="cleanup-check"><input type="checkbox" v-model="cleanupForm.enabled"> 开启自动清理</label>
+            <label>每隔
+              <input type="number" min="1" class="cleanup-num" v-model.number="cleanupForm.interval_value">
+              <select v-model="cleanupForm.interval_unit" class="cleanup-unit">
+                <option value="hour">小时</option>
+                <option value="day">天</option>
+              </select>
+              清理一次
+            </label>
+            <label>删除 <input type="number" min="1" class="cleanup-num" v-model.number="cleanupForm.retention_days"> 天前的记录</label>
+            <button @click="saveCleanupConfig" class="btn-primary btn-small">保存设置</button>
+            <button @click="runCleanupNow" class="btn-warning btn-small">立即清理</button>
+          </div>
+          <p class="roster-hint">
+            上次清理：{{ cleanupConfig.last_run_at ? new Date(cleanupConfig.last_run_at).toLocaleString('zh-CN', { hour12: false }) : '从未执行' }}
+            ｜ 下次执行约：{{ cleanupNextText }}
+            <span v-if="cleanupConfig.last_result">｜ 上次删除：预约 {{ cleanupConfig.last_result.removed.reservations }} 条、时段 {{ cleanupConfig.last_result.removed.timeSlots }} 个</span>
+          </p>
+          <p v-if="cleanupMsg" class="roster-hint cleanup-msg">{{ cleanupMsg }}</p>
+        </div>
       </div>
 
       <!-- 学生/游客界面 -->

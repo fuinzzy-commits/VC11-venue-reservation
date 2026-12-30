@@ -1600,3 +1600,11 @@ form button:disabled {
 
 .lan-access { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(148,163,184,.5); }
 .lan-access a { color: #2563eb; word-break: break-all; }
+
+/* 预约记录自动清理设置 */
+.cleanup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; color: #334155; }
+.cleanup-row label { display: inline-flex; align-items: center; gap: 4px; }
+.cleanup-num { width: 64px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+.cleanup-unit { padding: 3px 4px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+.cleanup-check { font-weight: 600; }
+.cleanup-msg { color: #2563eb; }
