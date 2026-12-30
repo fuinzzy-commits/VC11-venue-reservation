@@ -1569,3 +1569,31 @@ form button:disabled {
   .login-box h1 { font-size: 22px; }
   .login-scene { object-position: 62% center; }
 }
+
+
+/* ===== 管理员预约记录：紧凑表格 + 搜索 + 分页 + 展开详情 ===== */
+.res-panel .res-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.res-panel .res-head h3 { margin: 0; }
+.res-count { font-size: 12px; font-weight: 400; color: #475569; margin-left: 6px; }
+.res-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.res-search { padding: 5px 10px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 8px; min-width: 220px; outline: none; }
+.res-search:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
+.res-size { padding: 5px 6px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }
+.res-refresh { padding: 5px 10px; font-size: 12px; }
+.res-tip { margin: 6px 0 8px; font-size: 11px; color: #64748b; }
+.table-scroll { overflow-x: auto; }
+.compact-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.compact-table th, .compact-table td { padding: 4px 8px; line-height: 1.35; white-space: nowrap; }
+.compact-table th { font-size: 11px; font-weight: 600; color: #475569; background: #f1f5f9; }
+.compact-table tbody tr { cursor: pointer; }
+.compact-table tbody tr:hover { background: #eff6ff; }
+.compact-table tbody tr.row-open { background: #dbeafe; }
+.compact-table .sub { color: #64748b; font-size: 11px; margin-left: 2px; }
+.compact-table .status, .compact-table .checkin-status, .compact-table .no-show-tag, .compact-table .overtime-tag { font-size: 11px; padding: 1px 5px; }
+.compact-table .ops button { font-size: 11px; padding: 2px 6px; margin-right: 3px; border-radius: 6px; }
+.compact-table .empty-row { text-align: center; color: #94a3b8; padding: 14px; }
+.detail-row td { background: #f8fafc; white-space: normal; padding: 6px 10px; border-top: 1px dashed #cbd5e1; }
+.detail-grid { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 11.5px; color: #334155; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 8px; font-size: 12px; color: #334155; }
+.pager button { font-size: 12px; padding: 4px 10px; }
+.pager button:disabled { opacity: .45; cursor: not-allowed; }

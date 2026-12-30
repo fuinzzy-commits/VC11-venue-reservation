@@ -5,7 +5,7 @@
 ## 启动说明（只读本节即可在另一台电脑运行）
 
 ### 1. 安装
-- 安装 **Node.js 22.5 及以上**（本项目使用 Node 内置 `node:sqlite`，开发验证版本为 v24.22.0）。官网：https://nodejs.org/
+- 安装 **Node.js 22.5 及以上**（本项目使用 Node 内置 `node:sqlite`，开发验证版本为 v22.23.2）。官网：https://nodejs.org/
 - 解压/复制项目源码到任意目录，在该目录打开终端，安装依赖：
 
 ```bash
@@ -35,12 +35,12 @@ copy .env.example .env     # Windows
 首次启动会自动建库（`app.db`）并把旧 JSON 数据迁移进来，无需种子脚本；演示学生账号由管理员登录后调用 `GET /api/demo/init` 生成（均为合成示例数据，页面顶部有「示例数据」标注）。
 
 ### 3. 启动
-- 方式一（Windows 推荐）：双击项目根目录 `scripts/启动系统.bat`，脚本自动检查环境、启动服务并打开浏览器 `http://localhost:3001`（等价脚本：`scripts/启动系统.ps1`）。
+- 方式一（Windows 推荐）：双击 `启动系统.bat`（可放项目根目录、`scripts\` 或项目上层大文件夹，脚本会自动定位 `server.js`），检查环境 → 启动服务 → 打开启动等待页，就绪后自动进入 `http://localhost:3001`（等价脚本：`启动系统.ps1`）。
 - 方式二（通用）：终端执行 `node server.js`，浏览器访问 `http://localhost:3001`，日志同时打印局域网访问地址（同一 Wi-Fi 下手机可用）。
 - 健康检查：`GET /api/health` 返回 `{"status":"ok",...}` 即成功；其中 `version` 字段与 `package.json` 的 `version` 对照可确认运行版本。
 
 ### 4. 停止
-- Windows：双击 `scripts/停止系统.bat`（二次确认后结束 3001 端口服务进程）。
+- Windows：双击 `停止系统.bat`（二次确认后结束 3001 端口服务进程）。
 - 通用：在启动服务的终端按 `Ctrl+C`。
 - 数据保存在本机 `data.json`（场地/时段/预约/通知）与 `app.db`（用户/会话/入学名单），均不入库，重启不丢失。
 
@@ -54,7 +54,7 @@ npm run smoke      # 仅跑冒烟测试
 
 各测试位于 `tests/` 目录，可单独运行：`node tests/test-smoke.js`、`node tests/test-contract.js`、`node tests/test-register.js`、`node tests/test-session-check3.js`、`node tests/test-health.js`、`node tests/test-enhancements.js`（33 条：禁退/冲突/候补递补/助手/三档审批/改期/维护/统计/导出/备份/长轮询）；`node tests/test-checkout-chain.js` 含 130 秒真实等待，单独手动运行。
 
-**界面与启动体验（v1.4 视觉改版）**：登录页为体育场景插画（`public/img/sports-scene.svg`，手绘矢量、无第三方水印）+ 居中毛玻璃卡片；主界面统一蓝白运动主题；启动脚本先打开 `scripts/启动等待.html`（弹跳球动画 + 三步进度 + 自动轮询 `/api/health`，就绪后自动跳转），页面加载时另有首屏遮罩。
+**界面与启动体验（v1.4 视觉改版）**：登录页为体育场景插画（`public/img/sports-scene.svg`，手绘矢量、无第三方水印）+ 居中毛玻璃卡片；主界面统一蓝白运动主题；启动脚本先打开 根目录 `启动等待.html`（弹跳球动画 + 三步进度 + 自动轮询 `/api/health`，就绪后自动跳转），页面加载时另有首屏遮罩。
 
 **功能一览（v1.3）**：信誉分三档审批（≥8 自动通过、6~8 人工审批、<6 自动驳回）；跨场地时段冲突校验；满员候补队列（取消/改期释放名额自动递补）；开场前 1 小时禁退；预约改期；场地维护状态；日历视图（场地×时段）；自然语言预约助手（离线规则解析）；个人统计；按日期筛选导出与名单导出；数据备份查看/在线恢复 data.json；通知长轮询实时推送；PWA（manifest + Service Worker，可添加到主屏）与移动端适配。
 
@@ -83,3 +83,15 @@ npm run gate:relock  # 生成门禁组件哈希清单 tools/integrity.lock（组
 ## 不做
 
 真实支付、公网 HTTPS 部署、原生 App、超卖悲观锁（详见 `CONTEXT.md`）。
+
+### 5. 过期记录清理与预约记录查看
+
+- 管理员「所有预约记录」表格已紧凑显示：顶部搜索框可按 姓名/学号/场地/日期/状态 过滤，每页 10/15/30/50 条可切换，点击任意行展开详情（ID、信誉分、手机、各时间戳、备注）。
+- 手动清理（默认删除 30 天前的预约、候补、时段、通知，并自动备份 `data.json`）：
+
+```bash
+npm run cleanup:reservations:dry   # 先看会删多少
+npm run cleanup:reservations       # 实际清理
+```
+
+- 每周定时清理：双击 `scripts\安装每周清理任务.bat`，注册 Windows 计划任务「VC11-每周清理预约记录」（每周日 03:00，`--days 30`）；卸载运行 `scripts\卸载每周清理任务.bat`。运行日志写入 `logs/cleanup.log`。

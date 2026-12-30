@@ -70,6 +70,10 @@ createApp({
     // 管理员面板
     const showAllReservations = ref(false);
     const allReservations = ref([]);
+    const adminKeyword = ref('');
+    const adminPage = ref(1);
+    const adminPageSize = ref(15);
+    const adminExpandedId = ref(null);
     const statistics = reactive({
       totalReservations: 0,
       todayReservations: 0,
@@ -134,6 +138,25 @@ createApp({
       }
       return { text: '已离场', class: 'checkin-out' };
     };
+
+    // 管理员预约列表：搜索 / 分页 / 展开详情
+    const filteredAdminReservations = computed(() => {
+      const kw = adminKeyword.value.trim().toLowerCase();
+      if (!kw) return allReservations.value;
+      return allReservations.value.filter(r => [
+        r.user_name, r.student_id, r.venue_name, r.date, r.time_slot,
+        getStatusText(r.status), r.remark || ''
+      ].join(' ').toLowerCase().includes(kw));
+    });
+    const adminTotalPages = computed(() => Math.max(1, Math.ceil(filteredAdminReservations.value.length / adminPageSize.value)));
+    const pagedAdminReservations = computed(() => {
+      const p = Math.min(Math.max(1, adminPage.value), adminTotalPages.value);
+      const start = (p - 1) * adminPageSize.value;
+      return filteredAdminReservations.value.slice(start, start + adminPageSize.value);
+    });
+    const resetAdminPage = () => { adminPage.value = 1; adminExpandedId.value = null; };
+    const setAdminPage = (p) => { adminPage.value = Math.min(Math.max(1, p), adminTotalPages.value); };
+    const toggleAdminDetail = (id) => { adminExpandedId.value = adminExpandedId.value === id ? null : id; };
 
     // ============ API 调用 ============
     // 会话标识存取（登录发放 token，关键请求携带）
@@ -1545,6 +1568,16 @@ createApp({
       // 管理员
       showAllReservations,
       allReservations,
+      adminKeyword,
+      adminPage,
+      adminPageSize,
+      adminExpandedId,
+      filteredAdminReservations,
+      adminTotalPages,
+      pagedAdminReservations,
+      resetAdminPage,
+      setAdminPage,
+      toggleAdminDetail,
       statistics,
       refreshData,
       venueSettings,

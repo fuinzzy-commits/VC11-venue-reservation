@@ -9,9 +9,15 @@
     "check": "node tools/gate.js",
     "smoke": "node tests/test-smoke.js",
     "setup": "node tools/install-hooks.js",
-    "gate:relock": "node tools/relock.js"
+    "gate:relock": "node tools/relock.js",
+    "cleanup:reservations": "node scripts/cleanup-reservations.js",
+    "cleanup:reservations:dry": "node scripts/cleanup-reservations.js --dry-run"
   },
-  "keywords": ["gym", "reservation", "campus"],
+  "keywords": [
+    "gym",
+    "reservation",
+    "campus"
+  ],
   "author": "",
   "license": "MIT",
   "dependencies": {

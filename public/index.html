@@ -207,63 +207,84 @@
           <div v-if="rosterResult" class="roster-result">{{ rosterResult }}</div>
         </div>
 
-        <div v-if="showAllReservations" class="table-container">
-          <h3>所有预约记录</h3>
-          <table class="data-table">
+        <div v-if="showAllReservations" class="table-container res-panel">
+          <div class="res-head">
+            <h3>所有预约记录 <span class="res-count">共 {{ filteredAdminReservations.length }} / {{ allReservations.length }} 条</span></h3>
+            <div class="res-tools">
+              <input v-model="adminKeyword" @input="resetAdminPage" class="res-search" placeholder="搜索 姓名/学号/场地/日期/状态">
+              <select v-model.number="adminPageSize" @change="resetAdminPage" class="res-size">
+                <option :value="10">10 条/页</option>
+                <option :value="15">15 条/页</option>
+                <option :value="30">30 条/页</option>
+                <option :value="50">50 条/页</option>
+              </select>
+              <button @click="refreshData" class="btn-secondary res-refresh">刷新</button>
+            </div>
+          </div>
+          <p class="res-tip">紧凑显示；点击任意行展开详情（ID / 信誉分 / 手机 / 各时间戳 / 备注）。过期记录可用 <code>npm run cleanup:reservations</code> 或每周计划任务清理。</p>
+          <div class="table-scroll">
+          <table class="data-table compact-table">
             <thead>
               <tr>
-                <th>ID</th>
                 <th>预约人</th>
-                <th>学号</th>
-                <th>信誉分</th>
                 <th>场地</th>
                 <th>日期</th>
-                <th>时间段</th>
+                <th>时段</th>
                 <th>状态</th>
-                <th>核验状态</th>
-                <th>超时</th>
-                <th>备注</th>
+                <th>核验</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in allReservations" :key="r.id" :class="{ 'row-pending': r.status === 'pending' }">
-                <td>{{ r.id }}</td>
-                <td>{{ r.user_name }}</td>
-                <td>{{ r.student_id }}</td>
-                <td>
-                  <span class="credit-cell" :class="{ low: r.credit < statistics.creditLine }">{{ r.credit }}</span>
-                </td>
-                <td>{{ r.venue_name }}</td>
-                <td>{{ r.date }}</td>
-                <td>{{ r.time_slot }}</td>
-                <td>
-                  <span class="status" :class="getStatusClass(r.status)">{{ getStatusText(r.status) }}</span>
-                  <span v-if="r.no_show" class="no-show-tag">未到场</span>
-                </td>
-                <td>
-                  <span v-if="r.status === 'approved' || r.status === 'confirmed'" class="checkin-status" :class="getCheckInStatus(r).class">
-                    {{ getCheckInStatus(r).text }}
-                  </span>
-                  <span v-else>-</span>
-                </td>
-                <td>
-                  <span v-if="r.overtime_penalty" class="overtime-tag">超时 {{ r.overtime_minutes || '?' }} 分钟</span>
-                  <span v-else>-</span>
-                </td>
-                <td>{{ r.remark || '-' }}</td>
-                <td>
-                  <button v-if="r.status === 'pending'" @click="approveReservation(r.id)" class="btn-success">通过</button>
-                  <button v-if="r.status === 'pending'" @click="rejectReservation(r.id)" class="btn-warning">驳回</button>
-                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.checked_in_at" @click="adminCheckIn(r.id)" class="btn-primary">入场核验</button>
-                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && r.checked_in_at && !r.checked_out_at" @click="adminCheckOut(r.id)" class="btn-success">离场核验</button>
-                  <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.no_show" @click="markNoShow(r.id)" class="btn-no-show">未到场</button>
-                  <button v-if="r.status === 'approved' || r.status === 'confirmed'" @click="cancelReservation(r.id)" class="btn-danger">取消</button>
-                  <span v-if="r.status === 'rejected'" class="text-muted">已驳回</span>
-                </td>
-              </tr>
+              <template v-for="r in pagedAdminReservations" :key="r.id">
+                <tr :class="{ 'row-pending': r.status === 'pending', 'row-open': adminExpandedId === r.id }" @click="toggleAdminDetail(r.id)">
+                  <td><b>{{ r.user_name }}</b> <span class="sub">{{ r.student_id }}</span></td>
+                  <td>{{ r.venue_name }}</td>
+                  <td>{{ r.date }}</td>
+                  <td>{{ r.time_slot }}</td>
+                  <td>
+                    <span class="status" :class="getStatusClass(r.status)">{{ getStatusText(r.status) }}</span>
+                    <span v-if="r.no_show" class="no-show-tag">未到场</span>
+                    <span v-if="r.overtime_penalty" class="overtime-tag">超时{{ r.overtime_minutes || '?' }}分</span>
+                  </td>
+                  <td>
+                    <span v-if="r.status === 'approved' || r.status === 'confirmed'" class="checkin-status" :class="getCheckInStatus(r).class">{{ getCheckInStatus(r).text }}</span>
+                    <span v-else>-</span>
+                  </td>
+                  <td class="ops" @click.stop>
+                    <button v-if="r.status === 'pending'" @click="approveReservation(r.id)" class="btn-success">通过</button>
+                    <button v-if="r.status === 'pending'" @click="rejectReservation(r.id)" class="btn-warning">驳回</button>
+                    <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.checked_in_at" @click="adminCheckIn(r.id)" class="btn-primary">入场</button>
+                    <button v-if="(r.status === 'approved' || r.status === 'confirmed') && r.checked_in_at && !r.checked_out_at" @click="adminCheckOut(r.id)" class="btn-success">离场</button>
+                    <button v-if="(r.status === 'approved' || r.status === 'confirmed') && !r.no_show" @click="markNoShow(r.id)" class="btn-no-show">未到场</button>
+                    <button v-if="r.status === 'approved' || r.status === 'confirmed'" @click="cancelReservation(r.id)" class="btn-danger">取消</button>
+                    <span v-if="r.status === 'rejected'" class="text-muted">已驳回</span>
+                  </td>
+                </tr>
+                <tr v-if="adminExpandedId === r.id" class="detail-row">
+                  <td colspan="7">
+                    <div class="detail-grid">
+                      <span>ID：{{ r.id }}</span>
+                      <span>信誉分：<span class="credit-cell" :class="{ low: r.credit < statistics.creditLine }">{{ r.credit }}</span></span>
+                      <span>学号：{{ r.student_id || '-' }}</span>
+                      <span>手机：{{ r.phone || '-' }}</span>
+                      <span>创建：{{ r.created_at || '-' }}</span>
+                      <span>入场：{{ r.checked_in_at || '-' }}</span>
+                      <span>离场：{{ r.checked_out_at || '-' }}</span>
+                      <span>备注：{{ r.remark || '-' }}</span>
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <tr v-if="!pagedAdminReservations.length"><td colspan="7" class="empty-row">暂无符合条件的预约记录</td></tr>
             </tbody>
           </table>
+          </div>
+          <div class="pager" v-if="adminTotalPages > 1">
+            <button class="btn-secondary" :disabled="adminPage <= 1" @click="setAdminPage(adminPage - 1)">上一页</button>
+            <span>第 {{ adminPage }} / {{ adminTotalPages }} 页</span>
+            <button class="btn-secondary" :disabled="adminPage >= adminTotalPages" @click="setAdminPage(adminPage + 1)">下一页</button>
+          </div>
         </div>
 
         <div class="venue-stats">
