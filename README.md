@@ -96,7 +96,11 @@ npm run cleanup:reservations       # 实际清理
 
 - 每周定时清理：双击 `scripts\安装每周清理任务.bat`，注册 Windows 计划任务「VC11-每周清理预约记录」（每周日 03:00，`--days 30`）；卸载运行 `scripts\卸载每周清理任务.bat`。运行日志写入 `logs/cleanup.log`。
 
-### 6. 局域网 / 其他设备访问（不锁地址）
+### 6. 没装 Node.js 的电脑 / 局域网访问（不锁地址）
+
+- 没有安装 Node.js 的电脑：`启动系统.bat` 会自动下载便携版 Node.js（v22.14.0，约 33 MB）解压到 `runtime\node`（已 gitignore，不入库），再自动 `npm install`；只需首次联网，之后离线可用。若无法联网，可手动下载 `node-v22.14.0-win-x64.zip` 放到 `runtime\node.zip` 后重试。
+- 本机已有 Node.js 22.5~22.12：启动器会自动加 `--experimental-sqlite` 开关；22.13+ 无需。
+
 
 - 服务监听 `0.0.0.0`，前端全部使用相对路径（`/api/...`），**换任何地址（本机 localhost、局域网 IP、自定义 PORT）都能直接打开**；`PORT` 改 `.env` 即生效，启动/停止脚本与等待页都会读取该端口，不再写死 3001。
 - 同一 Wi-Fi / 热点下的手机、其他电脑：打开 `http://<本机局域网IP>:<PORT>`（服务器启动窗口会打印，登录页底部也会列出可点击地址）。

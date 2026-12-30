@@ -88,7 +88,7 @@
       <a class="btn btn-main" id="go" href="#">立即进入系统</a>
       <a class="btn btn-ghost" id="healthLink" href="#" target="_blank">查看服务状态</a>
     </div>
-    <p class="tip">若长时间无响应，请查看弹出的「VC11 服务器」窗口中的报错；<br>常见原因：端口被其他程序占用，或 .env 中 PORT 与启动脚本不一致。</p>
+    <p class="tip">若长时间无响应：① 请先双击运行「启动系统.bat」（首次会自动准备 Node 运行时并安装依赖，需联网，约 1 分钟）；<br>② 查看弹出的「VC11 服务器」窗口中的报错；③ 端口被占用或 .env 中 PORT 与启动脚本不一致。</p>
   </div>
 <script>
 (function () {
@@ -156,7 +156,7 @@
           return;
         }
       }
-      if (Date.now() - t0 > 30000) { fail('30 秒内未检测到服务（' + (PORT ? BASE : '本机 3001~3010 端口') + '/api/health 无响应）。'); return; }
+      if (Date.now() - t0 > 20000) { fail('20 秒内未检测到服务（' + (PORT ? BASE : '本机 3001~3010 端口') + '/api/health 无响应）。请确认已运行「启动系统.bat」且服务器窗口未报错。'); return; }
       setTimeout(poll, 700);
     });
   }

@@ -1,40 +1,75 @@
 @echo off
 chcp 936 >nul
+setlocal EnableDelayedExpansion
 title VC11 体育馆预约系统 - 启动器
 
-REM 自动定位项目根目录：脚本可放在 项目根目录 / scripts\ / 上层大文件夹 均可
+REM ========== 1. 自动定位项目根目录（放根目录 / scripts\ / 上层大文件夹都行） ==========
 set "ROOT="
 if exist "%~dp0server.js" set "ROOT=%~dp0"
 if not defined ROOT if exist "%~dp0..\server.js" for %%I in ("%~dp0..") do set "ROOT=%%~fI\"
 if not defined ROOT for /d %%D in ("%~dp0*") do if not defined ROOT if exist "%%~fD\server.js" set "ROOT=%%~fD\"
 if not defined ROOT for /d %%D in ("%~dp0..\*") do if not defined ROOT if exist "%%~fD\server.js" set "ROOT=%%~fD\"
 if not defined ROOT goto no_root
-if not "%VC11_DEBUG%"=="" echo [DEBUG] ROOT=%ROOT%
 cd /d "%ROOT%"
 
-REM 读取 .env 里的 PORT（不写死 3001）
+REM ========== 2. 读取 .env 的 PORT（不写死 3001） ==========
 set "PORT=3001"
 if exist ".env" for /f "usebackq tokens=1,* delims==" %%A in (".env") do if /i "%%A"=="PORT" if not "%%B"=="" set "PORT=%%B"
 
 echo ========================================
 echo    VC11 体育馆预约系统 - 一键进入
 echo ========================================
-echo   项目目录：%CD%
+echo   项目目录：%ROOT%
 echo   服务端口：%PORT%
 echo.
 
-where node >nul 2>nul
-if errorlevel 1 goto no_node
-echo [OK] 1/3  Node.js 已就绪
+REM ========== 3. 找 Node.js：PATH → 常见安装目录 → 项目 runtime ==========
+set "NODE_EXE="
+for /f "delims=" %%i in ('where node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%i"
+if not defined NODE_EXE (
+  for %%P in (
+    "%ProgramFiles%\nodejs\node.exe"
+    "%ProgramFiles(x86)%\nodejs\node.exe"
+    "%LOCALAPPDATA%\Programs\nodejs\node.exe"
+    "%APPDATA%\nvm\*\node.exe"
+    "%USERPROFILE%\.volta\bin\node.exe"
+    "%USERPROFILE%\scoop\apps\nodejs-lts\current\node.exe"
+    "%ROOT%runtime\node\node.exe"
+    "%ROOT%runtime\node-v*\node.exe"
+  ) do if not defined NODE_EXE if exist "%%~fP" set "NODE_EXE=%%~fP"
+)
 
-if exist "node_modules" goto deps_ok
+REM 版本必须 >= 22.5（内置 node:sqlite）
+set "NODE_OK=0"
+if defined NODE_EXE (
+  "%NODE_EXE%" -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=5)?0:1)" >nul 2>nul
+  if not errorlevel 1 set "NODE_OK=1"
+  if "!NODE_OK!"=="0" echo [提示] 检测到 Node.js 版本过低（需要 22.5 或更高），将自动准备便携版运行时。
+)
+
+if "!NODE_OK!"=="0" (
+  call :ensure_runtime
+  if not "!NODE_OK!"=="1" goto node_fail
+)
+
+for %%I in ("%NODE_EXE%") do set "NODE_DIR=%%~dpI"
+set "PATH=%NODE_DIR%;%PATH%"
+for /f "delims=" %%v in ('"%NODE_EXE%" -v 2^>nul') do set "NODE_VER=%%v"
+REM 22.5~22.12 的 node:sqlite 需要 --experimental-sqlite 开关；更高版本无需
+set "SQLITE_FLAG="
+"%NODE_EXE%" -e "require('node:sqlite')" >nul 2>nul
+if errorlevel 1 set "SQLITE_FLAG=--experimental-sqlite"
+echo [OK] 1/3  Node.js 已就绪（%NODE_VER%，%NODE_EXE%）
+
+REM ========== 4. 依赖 ==========
+if exist "node_modules\express" goto deps_ok
 echo [..] 首次运行，正在安装依赖，请稍候...
-call npm install
+call "%NODE_DIR%npm.cmd" install
 if errorlevel 1 goto deps_fail
 :deps_ok
 echo [OK] 2/3  项目依赖已就绪
 
-REM 以健康检查判断本系统是否在运行（比只看端口更准，避免被别的程序占端口误导）
+REM ========== 5. 是否已在运行（按健康检查判断，比看端口准） ==========
 curl -s -m 2 http://127.0.0.1:%PORT%/api/health 2>nul | findstr /C:"status" | findstr /C:"ok" >nul 2>nul
 if not errorlevel 1 goto already_running
 
@@ -42,7 +77,7 @@ netstat -ano | findstr "LISTENING" | findstr ":%PORT%" >nul 2>nul
 if not errorlevel 1 goto port_busy
 
 echo [..] 正在启动本地服务器...
-start "VC11 服务器 - 请勿关闭此窗口" cmd /k node server.js
+start "VC11 服务器 - 请勿关闭此窗口" cmd /k ""%NODE_EXE%" %SQLITE_FLAG% server.js"
 goto open_page
 
 :port_busy
@@ -57,21 +92,66 @@ echo [OK] 3/3  本系统已在运行，无需重复启动
 echo.
 echo [..] 正在打开启动等待界面（就绪后自动进入系统）...
 if "%VC11_NO_OPEN%"=="1" goto after_open
-if exist "%ROOT%启动等待.html" (start "" "%ROOT%启动等待.html?port=%PORT%") else if exist "%ROOT%scripts\启动等待.html" (start "" "%ROOT%scripts\启动等待.html?port=%PORT%") else start "" http://localhost:%PORT%
+if exist "%ROOT%启动等待.html" (start "" "%ROOT%启动等待.html?port=%PORT%") else start "" http://localhost:%PORT%
 :after_open
 echo.
 echo ========================================
 echo   本机访问：http://localhost:%PORT%
-echo   1. 本机地址 localhost 全程不联网
-echo   2. 「VC11 服务器」窗口是服务进程，请勿关闭
-echo   3. 本窗口可直接关闭，服务会继续运行
-echo   4. 停止服务请运行「停止系统.bat」
-echo   5. 手机/其他电脑访问：打开 http://本机局域网IP:%PORT%（见服务器窗口或登录页提示）
-echo      若打不开，请右键「scripts\允许局域网访问.bat」以管理员身份运行一次（放行防火墙）
+echo   1. 「VC11 服务器」窗口是服务进程，请勿关闭
+echo   2. 本窗口可直接关闭，服务会继续运行
+echo   3. 停止服务请运行「停止系统.bat」
+echo   4. 其他设备访问：用 http://本机局域网IP:%PORT%（启动窗口或登录页底部会显示）
 echo ========================================
 echo.
 if "%VC11_NO_PAUSE%"=="1" exit /b 0
 pause
+exit /b 0
+
+REM ========== 子程序：自动准备便携版 Node（runtime\node） ==========
+:ensure_runtime
+echo.
+echo [..] 未检测到可用的 Node.js（>=22.5），正在准备便携版运行时到 runtime\node（约 30 MB，仅首次需要联网）...
+if not exist "%ROOT%runtime" mkdir "%ROOT%runtime"
+
+REM 若用户已手动放了 runtime\node.zip，直接用
+set "ZIP=%ROOT%runtime\node.zip"
+if exist "%ZIP%" goto extract_zip
+
+set "NVER=v22.14.0"
+set "FNAME=node-%NVER%-win-x64.zip"
+set "OK=0"
+for %%U in (
+  "https://cdn.npmmirror.com/binaries/node/%NVER%/%FNAME%"
+  "https://nodejs.org/dist/%NVER%/%FNAME%"
+) do (
+  if "!OK!"=="0" (
+    echo [..] 下载 %%U
+    curl -L --ssl-no-revoke -m 300 -o "%ZIP%" %%U
+    if not errorlevel 1 if exist "%ZIP%" (
+      for %%F in ("%ZIP%") do if %%~zF GTR 10000000 set "OK=1"
+    )
+  )
+)
+if "!OK!"=="0" (
+  echo [X] 下载失败。请手动下载 %FNAME% 放到 %ROOT%runtime\node.zip 后重试。
+  exit /b 1
+)
+
+:extract_zip
+echo [..] 正在解压运行时...
+if exist "%ROOT%runtime\node" rd /s /q "%ROOT%runtime\node" >nul 2>nul
+mkdir "%ROOT%runtime\_x" >nul 2>nul
+tar -xf "%ZIP%" -C "%ROOT%runtime\_x" >nul 2>nul
+if errorlevel 1 powershell -NoProfile -Command "Expand-Archive -LiteralPath '%ZIP%' -DestinationPath '%ROOT%runtime\_x' -Force" >nul 2>nul
+for /d %%D in ("%ROOT%runtime\_x\node-*") do if not exist "%ROOT%runtime\node" move "%%~fD" "%ROOT%runtime\node" >nul
+rd /s /q "%ROOT%runtime\_x" >nul 2>nul
+if not exist "%ROOT%runtime\node\node.exe" (
+  echo [X] 解压失败，请手动解压 %ZIP% 并把 node.exe 放到 %ROOT%runtime\node\ 下。
+  exit /b 1
+)
+set "NODE_EXE=%ROOT%runtime\node\node.exe"
+set "NODE_OK=1"
+echo [OK] 便携版 Node 已就绪：%NODE_EXE%
 exit /b 0
 
 :no_root
@@ -82,8 +162,11 @@ if "%VC11_NO_PAUSE%"=="1" exit /b 1
 pause
 exit /b 1
 
-:no_node
-echo [X] 未检测到 Node.js，请先安装 Node.js 22.5 或更高版本：https://nodejs.org/
+:node_fail
+echo [X] 未能准备 Node.js 运行时。
+echo     1) 检查网络后重试；或
+echo     2) 手动安装 Node.js 22.5+（https://nodejs.org/）；或
+echo     3) 下载 node-v22.14.0-win-x64.zip 放到 runtime\node.zip 后重试。
 echo.
 if "%VC11_NO_PAUSE%"=="1" exit /b 1
 pause
@@ -91,6 +174,7 @@ exit /b 1
 
 :deps_fail
 echo [X] 依赖安装失败（npm install），请检查网络后重试。
+echo     如网络较慢，可先执行：npm config set registry https://registry.npmmirror.com
 echo.
 if "%VC11_NO_PAUSE%"=="1" exit /b 1
 pause
