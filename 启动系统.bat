@@ -77,7 +77,17 @@ echo [OK] 3/3  本系统已在运行，无需重复启动
 echo.
 echo [..] 正在打开启动等待界面（就绪后自动进入系统）...
 if "%VC11_NO_OPEN%"=="1" goto after_open
-if exist "%ROOT%启动等待.html" (start "" "%ROOT%启动等待.html?port=%PORT%") else start "" http://localhost:%PORT%
+set "WAITPAGE="
+if exist "%ROOT%启动等待.html" set "WAITPAGE=%ROOT%启动等待.html"
+if not defined WAITPAGE if exist "%ROOT%scripts\启动等待.html" set "WAITPAGE=%ROOT%scripts\启动等待.html"
+if not defined WAITPAGE if exist "%~dp0启动等待.html" set "WAITPAGE=%~dp0启动等待.html"
+if not defined WAITPAGE if exist "%~dp0scripts\启动等待.html" set "WAITPAGE=%~dp0scripts\启动等待.html"
+if defined WAITPAGE (
+  start "" "%WAITPAGE%?port=%PORT%"
+) else (
+  echo [提示] 未找到 启动等待.html（可能解压不完整），直接打开浏览器。
+  start "" http://localhost:%PORT%
+)
 :after_open
 echo.
 echo ========================================
