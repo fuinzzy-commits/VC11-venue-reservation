@@ -83,7 +83,10 @@ if not defined WAITPAGE if exist "%ROOT%scripts\启动等待.html" set "WAITPAGE=%RO
 if not defined WAITPAGE if exist "%~dp0启动等待.html" set "WAITPAGE=%~dp0启动等待.html"
 if not defined WAITPAGE if exist "%~dp0scripts\启动等待.html" set "WAITPAGE=%~dp0scripts\启动等待.html"
 if defined WAITPAGE (
-  start "" "%WAITPAGE%?port=%PORT%"
+  REM 不能把 ?port= 拼在本地文件路径后给 start（Windows 会当成文件名去找，报“找不到文件”）
+  REM 用 PowerShell 转成 file:/// URL 再带查询参数打开；失败则直接打开文件（页面会自动探测 3001~3010）
+  powershell -NoProfile -Command "Start-Process ('file:///' + ('%WAITPAGE%'.Replace('\','/') -replace ' ','%20') + '?port=%PORT%')" >nul 2>nul
+  if errorlevel 1 start "" "%WAITPAGE%"
 ) else (
   echo [提示] 未找到 启动等待.html（可能解压不完整），直接打开浏览器。
   start "" http://localhost:%PORT%
